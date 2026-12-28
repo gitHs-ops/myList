@@ -127,13 +127,12 @@ const SkiRun=(()=>{
   precision highp float;in vec3 p,n;in vec4 bi,bw;in vec2 m;uniform mat4 B[${BN.length}],VP;uniform float sh;uniform vec3 L;out vec3 wp,wn,rp,rn;flat out float mt;out float sd;
   void main(){mat4 M=B[int(bi.x)]*bw.x+B[int(bi.y)]*bw.y+B[int(bi.z)]*bw.z+B[int(bi.w)]*bw.w;vec4 w=M*vec4(p,1.);wn=mat3(M)*n;rp=p;rn=n;mt=m.x;sd=m.y;if(sh>0.){w.xyz-=L*(max(w.y,0.)/L.y);w.y=.012;}wp=w.xyz;gl_Position=VP*w;}`;
   const SKIN_FS=`#version 300 es
-  precision highp float;in vec3 wp,wn,rp,rn;flat in float mt;in float sd;uniform float sh;uniform vec3 L,E;uniform vec2 ld;uniform sampler2D T;out vec4 o;
+  precision highp float;in vec3 wp,wn,rp,rn;flat in float mt;in float sd;uniform float sh;uniform vec3 L,E;uniform vec2 ld;out vec4 o;
   float grid(float c,float w){vec3 q=rp/c,d=max(fwidth(q),vec3(1e-4)),g=abs(fract(q-.5)-.5)/d,a=(1.-smoothstep(w,w+1.,g))*(1.-smoothstep(.78,.95,abs(normalize(rn))));float far=1.-smoothstep(.28,.75,max(d.x,max(d.y,d.z)));return max(a.x,max(a.y,a.z))*far;}
   void main(){if(sh>0.){o=vec4(.09,.17,.38,.34);return;}
     vec3 N=normalize(wn),V=normalize(E-wp),H=normalize(L+V);if(dot(N,V)<0.)N=-N;float d=max(dot(N,L),0.),w=.5+.5*dot(N,L),r=pow(1.-max(dot(N,V),0.),2.4),s=pow(max(dot(N,H),0.),42.),up=.5+.5*N.y;int k=int(mt+.5);
     float a=sd>.5?ld.x:sd<-.5?ld.y:0.;vec3 c;
-    if(k==0){c=mix(vec3(.045,.13,.42),vec3(.16,.39,.86),w*w);float g=smoothstep(.45,1.,a)*smoothstep(1.02,.80,rp.y);c=mix(c,mix(vec3(.20,.50,.90),vec3(.58,.85,1.),w),g*.85);c+=vec3(.50,.68,1.)*grid(.0215,.15)*(.42+.35*r);c+=vec3(.55,.80,1.)*r*.85+s*.35;
-      vec2 u=vec2((.125-rp.x)/.25,(rp.y-1.255)/.095);if(rn.z<-.25&&u.x>0.&&u.x<1.&&u.y>0.&&u.y<1.){vec4 t=texture(T,vec2(u.x,1.-u.y));c=mix(c,t.rgb*1.05,t.a);}}
+    if(k==0){c=mix(vec3(.045,.13,.42),vec3(.16,.39,.86),w*w);float g=smoothstep(.45,1.,a)*smoothstep(1.02,.80,rp.y);c=mix(c,mix(vec3(.20,.50,.90),vec3(.58,.85,1.),w),g*.85);c+=vec3(.50,.68,1.)*grid(.0215,.15)*(.42+.35*r);c+=vec3(.55,.80,1.)*r*.85+s*.35;}
     else if(k==1){c=mix(vec3(.06,.17,.46),vec3(.24,.50,.92),w);c+=vec3(.6,.78,1.)*grid(.0215,.12)*.40+vec3(.6,.83,1.)*r*.8+s*.8;}
     else if(k==2){c=mix(vec3(.04,.12,.36),vec3(.18,.42,.85),w);c=mix(c,vec3(.42,.72,1.),smoothstep(.45,1.,a)*.45);c+=vec3(.55,.75,1.)*grid(.024,.1)*.28+vec3(.5,.75,1.)*r*.7+s*.7;}
     else if(k==3){c=mix(vec3(.30,.42,.66),vec3(.90,.95,1.),w);c+=grid(.017,.1)*.12-r*.1;}
@@ -199,8 +198,6 @@ const SkiRun=(()=>{
     R.tr=prog(TREE_VS,TREE_FS);{const [p,n,c]=forest();R.trV=vao(R.tr,[['p',p,3],['n',n,3],['c',c,3]]);R.trN=p.length/3}
     R.rb=prog(RIB_VS,RIB_FS);R.rbD=F(2*190*2*4);R.rbV=vao(R.rb,[['p',R.rbD,4,1]]);
     R.pt=prog(PT_VS,PT_FS);R.ptD=F(900*4);R.ptA=F(900);R.ptV=vao(R.pt,[['p',R.ptD,4,1],['a',R.ptA,1,1]]);
-    const c=document.createElement('canvas');c.width=512;c.height=196;const x=c.getContext('2d');x.font='900 118px "Malgun Gothic","Noto Sans KR",system-ui,sans-serif';x.textBaseline='middle';const a='나의 ',b='마을',w=x.measureText(a).width,o=(512-w-x.measureText(b).width)/2;x.fillStyle='#fff';x.fillText(a,o,100);x.fillStyle='#ffb02e';x.fillText(b,o+w,100);
-    R.tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,R.tex);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,c);gl.generateMipmap(gl.TEXTURE_2D);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
     fl=[...Array(260)].map(()=>[Math.random()*16-8,Math.random()*7,Math.random()*16-8,.012+Math.random()*.02,Math.random()*6]);
     cv.addEventListener('webglcontextlost',e=>{e.preventDefault();gl=null;R=null;if(on)leave()});return true}
 
@@ -220,7 +217,7 @@ const SkiRun=(()=>{
     gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);{let o=0;const D=R.rbD,st=.235*cl(6.28319/K/28,1,1.6);for(const s of [1,-1])for(let i=0,j=hist.length-1;i<190;i++){const d=.55+i*st,z=Zs-d;while(j>1&&hist[j-1][0]>z)j--;const p=hist[Math.max(0,j-1)],n=hist[j],k=cl((z-p[0])/((n[0]-p[0])||1),0,1),a=p[2]+(n[2]-p[2])*k,x=p[1]+(n[1]-p[1])*k+Math.cos(a)*s*.175,zz=-d-Math.sin(a)*s*.175,al=Math.min(1,(190-i)/50)*Math.min(1,i/3+.3);for(const e of [1,-1]){D[o++]=x+Math.cos(a)*e*.036;D[o++]=e;D[o++]=zz-Math.sin(a)*e*.036;D[o++]=al}}
       P=R.rb;gl.useProgram(P.p);gl.uniformMatrix4fv(P.u.VP,false,VP);gl.bindVertexArray(R.rbV.v);gl.bindBuffer(gl.ARRAY_BUFFER,R.rbV.B.p);gl.bufferSubData(gl.ARRAY_BUFFER,0,D);gl.depthMask(false);gl.drawArrays(gl.TRIANGLE_STRIP,0,380);gl.drawArrays(gl.TRIANGLE_STRIP,380,380)}
     // 그림자 → 스키어
-    P=R.sk;gl.useProgram(P.p);gl.uniformMatrix4fv(P.u.VP,false,VP);gl.uniformMatrix4fv(P.u.B,false,new Float32Array(S.B.flat()));gl.uniform3fv(P.u.L,L);gl.uniform3fv(P.u.E,E);gl.uniform2fv(P.u.ld,S.load);gl.bindTexture(gl.TEXTURE_2D,R.tex);gl.bindVertexArray(R.skV.v);
+    P=R.sk;gl.useProgram(P.p);gl.uniformMatrix4fv(P.u.VP,false,VP);gl.uniformMatrix4fv(P.u.B,false,new Float32Array(S.B.flat()));gl.uniform3fv(P.u.L,L);gl.uniform3fv(P.u.E,E);gl.uniform2fv(P.u.ld,S.load);gl.bindVertexArray(R.skV.v);
     gl.enable(gl.STENCIL_TEST);gl.stencilFunc(gl.EQUAL,0,255);gl.stencilOp(gl.KEEP,gl.KEEP,gl.INCR);gl.uniform1f(P.u.sh,1);gl.drawElements(gl.TRIANGLES,R.skV.n,gl.UNSIGNED_INT,0);gl.disable(gl.STENCIL_TEST);
     gl.depthMask(true);gl.disable(gl.BLEND);gl.uniform1f(P.u.sh,0);gl.drawElements(gl.TRIANGLES,R.skV.n,gl.UNSIGNED_INT,0);
     // 나무 (같은 숲 덩어리를 이어 붙임)
