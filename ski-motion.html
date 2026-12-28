@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>스킹 동작 3D</title>
+<meta name="description" content="숏턴 · 미들턴 · 롱턴과 경사도를 골라 보는 3D 스키 카빙 턴">
+<meta property="og:title" content="스킹 동작 3D">
+<meta property="og:description" content="숏턴 · 미들턴 · 롱턴과 경사도를 골라 보는 3D 스키 카빙 턴">
+<link rel="icon" href="favicon.ico">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#5c7fc4;font-family:"Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR",system-ui,sans-serif}
+.stage{position:fixed;inset:0}
+#msg{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;padding:24px;color:#fff;font-size:17px;font-weight:700;text-align:center}
+#msg button{border:0;border-radius:12px;padding:10px 18px;font:700 15px/1.2 inherit;font-family:inherit;background:#fff;color:#16203a;cursor:pointer}
+@media (max-width:640px){
+  body #skiRun .sktop{left:8px;right:8px;top:8px;gap:8px}
+  body #skiRun .skbar>i{display:none}
+  body #skiRun .skbar,body #skiRun .skgr{gap:5px;justify-content:center}
+  body #skiRun .skgr{margin-left:0}
+  body #skiRun .sktop button{padding:10px 10px;font-size:12.5px}
+  body #skiRun .skcap{white-space:normal;padding:9px 16px 10px}
+  body #skiRun .skcap small{font-size:13px}
+  body #skiRun .sktips{display:none}
+  body #skiRun .skbot{left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));justify-content:center}
+  body #skiRun .sksnd{width:min(300px,80vw)}
+}
+@media (max-height:480px){body #skiRun .sktips,body #skiRun .skcap small{display:none}}
+</style>
+</head>
+<body>
+<main class="stage"><div id="msg">설원을 준비하고 있어요…</div></main>
+<script>
+// 소리 장치는 하나만 만들어 계속 써요
+let _ac=null;function heatAudio(){try{_ac=_ac||new (window.AudioContext||window.webkitAudioContext)();if(_ac.state==='suspended')_ac.resume();return _ac}catch(e){return null}}
+// ══ 「스킹 동작」 이벤트 (2026-12-27): 스키어가 카빙 턴을 하며 산 위에서 아래로 내려가요 ══
+// 바깥 라이브러리 없이 WebGL2 로 그려요. 몸은 부드럽게 이어진 한 덩어리 모델(거리장 → 그물)이고, 뼈대 자세는 매 순간 도는 정도에서 계산해요.
+// 좌표: x 는 스키어의 왼쪽 · y 는 눈 바닥에서 위 · z 는 산 아래쪽 (m). 스키어를 늘 z=0 에 두고 눈밭 · 나무가 뒤로 흘러가요.
+const SkiRun=(()=>{
+  const CHUNK=112,WRAP=CHUNK*40,LEGU=.42,LEGL=.40,ARMU=.29,ARML=.27;
+  // 경사: [이름, 각도, 속도 배수, 턴 폭 배수] · 턴: [이름, 좌우 한 번 도는 길이 m, 속도 m/s, 턴 폭 m, 폴 찍기] · 고르면 1초쯤에 걸쳐 바뀌어요
+  const GRADE={easy:['초급',10,.733,.842],mid:['중급',19,1,1],hard:['상급',28,1.151,1.035],pro:['최상급',36,1.279,1.053]},TURN={short:['숏턴',12,6.6,.95,1],mid:['미들턴',28,8.6,2.85,.8],long:['롱턴',52,11.6,6,.25]},V0=8.6;let grade='mid',turn='mid';try{const g=localStorage.getItem('mv_skigrade'),u=localStorage.getItem('mv_skiturn');if(GRADE[g])grade=g;if(TURN[u])turn=u}catch(_){}
+  const goal=()=>{const g=GRADE[grade],u=TURN[turn];return [g[1]*Math.PI/180,u[2]*g[2],u[3]*g[3],6.28319/u[1],u[4]]};
+  let [SLOPE,V,AMP,K,POLE]=goal(),PH=0,hist=[];   // PH: 지금 턴의 어디쯤인지 (한 바퀴 = 왼쪽 턴 + 오른쪽 턴)
+  const add=(a,b,k=1)=>[a[0]+b[0]*k,a[1]+b[1]*k,a[2]+b[2]*k],sub=(a,b)=>add(a,b,-1),dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],len=a=>Math.hypot(a[0],a[1],a[2]),nrm=a=>{const l=len(a)||1;return [a[0]/l,a[1]/l,a[2]/l]};
+  const crs=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],mixv=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t),cl=(v,a,b)=>Math.max(a,Math.min(b,v)),sst=(a,b,v)=>{v=cl((v-a)/(b-a),0,1);return v*v*(3-2*v)};
+  const mat=(x,y,z,o)=>[x[0],x[1],x[2],0,y[0],y[1],y[2],0,z[0],z[1],z[2],0,o[0],o[1],o[2],1];
+  const frame=(o,Y,h)=>{Y=nrm(Y);const X=nrm(crs(Y,h));return mat(X,Y,crs(X,Y),o)};   // Y 축을 따라가는 뼈 · h: 앞쪽 실마리
+  const mul=(a,b)=>{const o=new Array(16);for(let c=0;c<4;c++)for(let r=0;r<4;r++)o[c*4+r]=a[r]*b[c*4]+a[4+r]*b[c*4+1]+a[8+r]*b[c*4+2]+a[12+r]*b[c*4+3];return o};
+  const inv=m=>{const t=[m[12],m[13],m[14]],d=i=>-(m[i*4]*t[0]+m[i*4+1]*t[1]+m[i*4+2]*t[2]);return [m[0],m[4],m[8],0,m[1],m[5],m[9],0,m[2],m[6],m[10],0,d(0),d(1),d(2),1]};
+  const at=(m,p)=>[0,1,2].map(i=>m[i]*p[0]+m[4+i]*p[1]+m[8+i]*p[2]+m[12+i]);
+
+  // ---- 뼈대 (쉬는 자세) ---- L=+x
+  const BN=['pelvis','spine','chest','head','uaL','faL','uaR','faR','thL','shL','thR','shR','ftL','ftR','hdL','hdR','plL','plR'],BI=Object.fromEntries(BN.map((n,i)=>[n,i]));
+  const Z=[0,0,1],UP=[0,1,0],J={hip:s=>[s*.095,.93,0],knee:s=>[s*.125,.511,.0],ank:s=>[s*.155,.112,-.02],sho:s=>[s*.185,1.42,-.01],elb:s=>[s*.385,1.211,-.015],wri:s=>[s*.58,1.02,-.01]};
+  const REST=[];{const S=(n,m)=>REST[BI[n]]=inv(m),I=o=>mat([1,0,0],UP,Z,o);S('pelvis',I([0,.98,0]));S('spine',I([0,1.08,0]));S('chest',I([0,1.22,0]));S('head',I([0,0,0]));
+    [['L',1],['R',-1]].forEach(([q,s])=>{const L=(n,a,b)=>S(n,frame(a,sub(b,a),Z));L('ua'+q,J.sho(s),J.elb(s));L('fa'+q,J.elb(s),J.wri(s));L('th'+q,J.hip(s),J.knee(s));L('sh'+q,J.knee(s),J.ank(s));S('ft'+q,I([s*.155,0,0]));S('hd'+q,I([0,0,0]));S('pl'+q,I([0,0,0]))})}
+
+  // ---- 모양: 거리장 조각을 매끈하게 이어 그물(사각 격자)로 ----
+  const cone=(a,b,r0,r1)=>{const ab=sub(b,a),l2=dot(ab,ab);return p=>{const t=cl(((p[0]-a[0])*ab[0]+(p[1]-a[1])*ab[1]+(p[2]-a[2])*ab[2])/l2,0,1);return Math.hypot(p[0]-a[0]-ab[0]*t,p[1]-a[1]-ab[1]*t,p[2]-a[2]-ab[2]*t)-r0-(r1-r0)*t}};
+  const egg=(c,r)=>p=>{const x=(p[0]-c[0])/r[0],y=(p[1]-c[1])/r[1],z=(p[2]-c[2])/r[2],k=Math.hypot(x,y,z),g=Math.hypot(x/r[0],y/r[1],z/r[2]);return k<1e-6?-Math.min(...r):k*(k-1)/g};
+  const rbox=(c,h,r)=>p=>{const q=[0,1,2].map(i=>Math.abs(p[i]-c[i])-h[i]+r);return Math.hypot(Math.max(q[0],0),Math.max(q[1],0),Math.max(q[2],0))+Math.min(Math.max(...q),0)-r};
+  const smin=(a,b,k)=>{const h=Math.max(k-Math.abs(a-b),0)/k;return Math.min(a,b)-h*h*k*.25};
+  const join=(P,k)=>p=>{let d=9;for(const q of P){const v=(q.f||q)(p);if(v<d+k)d=smin(d,v,q.k||k)}return d};
+  const G={p:[],n:[],bi:[],bw:[],m:[],ix:[],count:0};
+  function vert(p,n,bi,bw,mt,side){G.p.push(...p);G.n.push(...n);G.bi.push(...bi);G.bw.push(...bw);G.m.push(mt,side);return G.count++}
+  function net(f,lo,hi,c,put){const N=[0,1,2].map(i=>Math.ceil((hi[i]-lo[i])/c)+1),[nx,ny,nz]=N,D=new Float32Array(nx*ny*nz),id=(i,j,k)=>i+nx*(j+ny*k),P=[0,0,0];
+    for(let k=0;k<nz;k++)for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){P[0]=lo[0]+i*c;P[1]=lo[1]+j*c;P[2]=lo[2]+k*c;D[id(i,j,k)]=f(P)}
+    const VX=new Int32Array(nx*ny*nz).fill(-1),e=.004;
+    for(let k=0;k<nz-1;k++)for(let j=0;j<ny-1;j++)for(let i=0;i<nx-1;i++){let s=[0,0,0],n=0,neg=0;const v=[];for(let q=0;q<8;q++){const d=D[id(i+(q&1),j+(q>>1&1),k+(q>>2))];v.push(d);if(d<0)neg++}if(!neg||neg===8)continue;
+      for(let a=0;a<8;a++)for(let b=0;b<3;b++){const o=a|1<<b;if(o===a||(v[a]<0)===(v[o]<0))continue;const t=v[a]/(v[a]-v[o]);s[0]+=(a&1)+(b===0?t:0);s[1]+=(a>>1&1)+(b===1?t:0);s[2]+=(a>>2)+(b===2?t:0);n++}
+      const p=[lo[0]+(i+s[0]/n)*c,lo[1]+(j+s[1]/n)*c,lo[2]+(k+s[2]/n)*c],g=nrm([0,1,2].map(a=>{const u=p.slice(),w=p.slice();u[a]+=e;w[a]-=e;return f(u)-f(w)}));VX[id(i,j,k)]=put(p,g)}
+    for(let k=1;k<nz-1;k++)for(let j=1;j<ny-1;j++)for(let i=1;i<nx-1;i++){const d=D[id(i,j,k)]<0;[[i+1,j,k,[0,1,0],[0,0,1]],[i,j+1,k,[0,0,1],[1,0,0]],[i,j,k+1,[1,0,0],[0,1,0]]].forEach(([a,b,g,u,w])=>{if((D[id(a,b,g)]<0)===d)return;
+      const q=(x,y)=>VX[id(i-u[0]*x-w[0]*y,j-u[1]*x-w[1]*y,k-u[2]*x-w[2]*y)],A=q(0,0),B=q(1,0),C=q(1,1),E=q(0,1);if(A<0||B<0||C<0||E<0)return;d?G.ix.push(A,B,C,A,C,E):G.ix.push(A,C,B,A,E,C)})}}
+  const rigid=(b,mt,side=0,o=[0,0,0])=>(p,n)=>vert(add(p,o),n,[b,0,0,0],[1,0,0,0],mt,side);
+  function sheet(nu,nv,f,b,mt,side){const o=G.count;for(let j=0;j<=nv;j++)for(let i=0;i<=nu;i++){const {p,n}=f(i/nu,j/nv);vert(p,n,[b,0,0,0],[1,0,0,0],mt,side)}for(let j=0;j<nv;j++)for(let i=0;i<nu;i++){const a=o+j*(nu+1)+i;G.ix.push(a,a+1,a+nu+2,a,a+nu+2,a+nu+1)}}
+  const pipe=(y0,y1,r0,r1,b,mt,side,z=0)=>sheet(12,3,(u,v)=>{const a=u*6.28319;return {p:[Math.cos(a)*(r0+(r1-r0)*v),y0+(y1-y0)*v,Math.sin(a)*(r0+(r1-r0)*v)+z],n:[Math.cos(a),0,Math.sin(a)]}},b,mt,side);
+  function build(){const parts=[],P=(bone,f,k)=>parts.push({b:BI[bone],f,k});
+    P('pelvis',egg([0,.965,-.005],[.158,.115,.108]));P('spine',egg([0,1.115,.004],[.128,.150,.092]),.07);P('chest',egg([0,1.29,.0],[.168,.175,.112]),.07);P('chest',cone([-.135,1.405,-.012],[.135,1.405,-.012],.066,.066),.06);P('chest',cone([0,1.42,-.01],[0,1.56,.012],.062,.054),.05);
+    [['L',1],['R',-1]].forEach(([q,s])=>{P('pelvis',egg([s*.076,.925,-.052],[.088,.092,.084]),.04);P('chest',egg([s*.085,1.335,-.05],[.085,.10,.062]),.05);
+      P('ua'+q,egg(J.sho(s),[.071,.073,.069]),.04);P('ua'+q,cone(J.sho(s),J.elb(s),.055,.043));P('ua'+q,egg(mixv(J.sho(s),J.elb(s),.45),[.056,.060,.054]),.03);P('fa'+q,cone(J.elb(s),J.wri(s),.043,.031));P('fa'+q,egg(mixv(J.elb(s),J.wri(s),.28),[.050,.050,.047]),.03);
+      const h=J.hip(s),k=J.knee(s),a=J.ank(s);P('th'+q,cone(add(h,[s*.012,-.02,0]),k,.090,.058),.05);P('th'+q,egg(add(mixv(h,k,.42),[s*.006,0,.018]),[.083,.17,.080]),.04);P('sh'+q,cone(k,a,.056,.045));P('sh'+q,egg(add(mixv(k,a,.30),[0,0,-.022]),[.056,.12,.056]),.04);P('sh'+q,egg(add(k,[0,.005,.016]),[.052,.058,.050]),.03)});
+    net(join(parts,.045),[-.66,.10,-.20],[.66,1.60,.20],.0165,(p,n)=>{const d=new Map();let m=9;for(const q of parts){const v=q.f(p);if(v<(d.get(q.b)??9))d.set(q.b,v);if(v<m)m=v}
+      const w=[...d].map(([b,v])=>[b,Math.exp(-(v-m)/.020)]).sort((a,b)=>b[1]-a[1]).slice(0,4),t=w.reduce((a,b)=>a+b[1],0),b0=w[0][0];return vert(p,n,w.map(x=>x[0]),w.map(x=>x[1]/t),0,[BI.thL,BI.shL].includes(b0)?1:[BI.thR,BI.shR].includes(b0)?-1:0)});
+    // 헬멧 · 얼굴 · 고글 (머리 가운데가 원점)
+    const shell=egg([0,.028,-.012],[.119,.132,.148]),pad=join([shell,egg([.092,-.040,.002],[.027,.050,.050]),egg([-.092,-.040,.002],[.027,.050,.050])],.04);
+    net(p=>Math.max(pad(p),-rbox([0,-.085,.15],[.084,.115,.125],.03)(p)),[-.15,-.13,-.18],[.15,.18,.16],.0125,rigid(BI.head,1));
+    net(join([egg([0,-.02,.0],[.078,.105,.092]),egg([0,-.085,.045],[.048,.042,.045]),egg([0,-.035,.092],[.014,.022,.02])],.03),[-.11,-.16,-.12],[.11,.12,.14],.013,rigid(BI.head,8));
+    net(rbox([0,.008,.088],[.086,.046,.042],.036),[-.11,-.06,.02],[.11,.08,.15],.011,rigid(BI.head,6));
+    sheet(48,2,(u,v)=>{const a=u*6.28319,c=Math.cos(a),s=Math.sin(a);return {p:[c*.1235,.012+(v-.5)*.036+.004*s,s*.1525-.012],n:nrm([c/.12,0,s/.15])}},BI.head,7,0);
+    [['L',1],['R',-1]].forEach(([q,s])=>{const ft=BI['ft'+q],sh=BI['sh'+q],hd=BI['hd'+q],pl=BI['pl'+q],ox=s*.155;
+      // 부츠: 발(스키에 고정)과 커프(정강이를 따라 기움)
+      const boot=join([rbox([ox,.074,.022],[.049,.050,.150],.030),cone([ox,.12,-.030],[ox-s*.012,.36,-.012],.066,.075),rbox([ox,.17,-.062],[.036,.075,.034],.02)],.035);
+      net(p=>Math.max(boot(p),p[1]-.375),[ox-.10,.01,-.15],[ox+.10,.40,.20],.0145,(p,n)=>{const w=sst(.10,.21,p[1]);return vert(p,n,[ft,sh,0,0],[1-w,w,0,0],2,s)});
+      [.215,.265,.315].forEach(y=>net(rbox([ox,y,.052],[.050,.007,.020],.006),[ox-.07,y-.02,.02],[ox+.07,y+.02,.09],.0095,rigid(sh,9,s)));net(rbox([ox,.115,.085],[.052,.007,.022],.006),[ox-.07,.095,.05],[ox+.07,.135,.12],.0095,rigid(ft,9,s));
+      net(rbox([ox,.030,.01],[.034,.013,.20],.008),[ox-.05,.0,-.21],[ox+.05,.06,.23],.012,rigid(ft,9,s));
+      // 스키: 앞 · 뒤가 넓고 허리가 잘록한 판, 앞코는 위로
+      const W=z=>.034+.020*Math.pow(Math.abs(z-.0)/.8,1.7)+(z>.72?-.040*Math.pow((z-.72)/.20,2.2):0)+(z<-.72?-.02*Math.pow((-.72-z)/.1,2):0),H=z=>(z>.60?.085*Math.pow((z-.60)/.32,2):0)+(z<-.74?.02*Math.pow((-.74-z)/.08,2):0);
+      sheet(16,60,(u,v)=>{const z=-.80+1.72*v,a=u*6.28319,c=Math.cos(a),d=Math.sin(a),e=(x,k)=>Math.sign(x)*Math.pow(Math.abs(x),k);return {p:[ox+Math.max(.006,W(z))*e(c,.3),.010+.0085*e(d,.3)+H(z),z],n:nrm([c*Math.abs(c)*.5,d,z>.6?-.25*Math.sign(d):0])}},ft,4,s);
+      // 장갑: 폴을 쥔 주먹 (손목이 원점 · +y 가 손끝 쪽)
+      net(join([egg([0,.060,.004],[.041,.050,.043]),cone([0,-.028,0],[0,.02,0],.042,.037),egg([-s*.006,.055,.044],[.020,.030,.020]),egg([0,.085,.014],[.036,.026,.036])],.025),[-.07,-.10,-.07],[.07,.13,.09],.012,rigid(hd,3));
+      // 폴 (손이 원점 · +y 가 폴 끝 쪽)
+      pipe(-.085,.06,.0165,.015,pl,9,0);pipe(-.095,-.085,.019,.019,pl,9,0);pipe(.05,1.10,.0085,.0060,pl,5,0);sheet(18,3,(u,v)=>{const a=u*6.28319,r=.008+.040*v;return {p:[Math.cos(a)*r,1.025+.006*Math.sin(v*3.14),Math.sin(a)*r],n:[0,-1,0]}},pl,9,0)})}
+
+  // ---- 자세: 길의 휘어짐 → 기울기 → 다리 길이 · 골반 · 상체 · 팔 ----
+  const PX=h=>AMP*Math.sin(h),dirAt=h=>Math.atan(AMP*K*Math.cos(h)),leanAt=h=>{const a=AMP*K*Math.cos(h),b=-AMP*K*K*Math.sin(h);return .84*Math.atan(V*V*b/Math.pow(1+a*a,1.5)/9.8)},LMAX=.693;   // 중급에서 가장 크게 기울 때 = 1
+  const reach=(a,c,l1,l2,pole)=>{const d=sub(c,a),L=cl(len(d),.05,l1+l2-.002),u=nrm(d),h=(l1*l1+L*L-l2*l2)/(2*L),r=Math.sqrt(Math.max(0,l1*l1-h*h)),w=nrm(add(pole,u,-dot(pole,u)));return add(add(a,u,h),w,r)};
+  function pose(h,t){const psi=dirAt(h),phi=leanAt(h+.2),amt=cl(Math.abs(phi)/LMAX,0,1),sg=phi>=0?1:-1,next=leanAt(h+.67)>leanAt(h)?1:-1,plant=POLE*Math.exp(-Math.pow(phi/LMAX/.42,2)),M=[];
+    const yaw=a=>[[Math.cos(a),0,-Math.sin(a)],[Math.sin(a),0,Math.cos(a)]],[l,f]=yaw(psi),Pt=[PX(h),0,0],br=Math.sin(t*2.1)*.004;
+    const foot={},ank={},skiY=add(UP.map(v=>v*Math.cos(phi)),l,Math.sin(phi)),skiX=nrm(crs(skiY,f));
+    [['L',1],['R',-1]].forEach(([q,s])=>{const ins=s===sg;foot[q]=add(add(add(Pt,l,s*(.165+.02*amt)),f,ins?.10*amt:-.03*amt),UP,Math.abs(Math.sin(phi))*.036);M[BI['ft'+q]]=mat(skiX,skiY,f,foot[q]);ank[q]=at(M[BI['ft'+q]],[0,.112,-.02])});
+    // 골반: 바깥 다리가 거의 펴지는 만큼 안쪽으로 기울어요 (들어갈 때는 높게)
+    const rho=phi*.58,px=add(l.map(v=>v*Math.cos(rho)),UP,-Math.sin(rho)),py0=add(UP.map(v=>v*Math.cos(rho)),l,Math.sin(rho)),py=nrm(add(py0,f,.24)),dir=add(UP.map(v=>v*Math.cos(phi*1.02)),l,Math.sin(phi*1.02)),want=(LEGU+LEGL)*(.925+.05*amt)+br,o=sg>0?'R':'L',os=sg>0?-1:1;
+    let Lh=.9,H;for(let i=0;i<6;i++){H=add(add(Pt,dir,Lh),f,-.045);const h=add(add(H,px,os*.095),py,-.05);Lh+=want-len(sub(h,ank[o]))}
+    H=add(add(Pt,dir,Lh),f,-.045);M[BI.pelvis]=frame(H,py,f);
+    const kp=nrm(add(f,l,phi*.35));[['L',1],['R',-1]].forEach(([q,s])=>{const h=add(add(H,px,s*.095),py,-.05),k=reach(h,ank[q],LEGU,LEGL,kp);M[BI['th'+q]]=frame(h,sub(k,h),kp);M[BI['sh'+q]]=frame(k,sub(ank[q],k),kp)});
+    // 상체: 산 아래를 보고, 스키보다 덜 기울어요
+    const [lt,ft]=yaw(psi*.45),lat=phi*.30,cy=nrm(add(add(UP.map(v=>v*Math.cos(lat)),lt,Math.sin(lat)),ft,.46)),sy=nrm(add(py,cy)),sf=nrm(add(f,ft)),so=add(H,py,.10),co=add(so,sy,.14);
+    M[BI.spine]=frame(so,sy,sf);M[BI.chest]=frame(co,cy,ft);const C=M[BI.chest],nk=at(C,[0,.30,.005]),[lh,fh]=yaw(psi*.22+phi*.12),hy=nrm(add(add(UP,lt,Math.sin(phi*.10)),fh,.10));M[BI.head]=frame(add(add(nk,hy,.135),fh,.022),hy,fh);
+    const mid=at(C,[0,.20,-.01]);[['L',1],['R',-1]].forEach(([q,s])=>{const S=at(C,[s*.185,.20,-.01]),pp=s===next?plant:0,ins=s===sg?amt:0,tg=add(add(add(mid,lt,s*(.415-.03*pp)),ft,.235+.13*pp+.03*Math.sin(t*1.7+s)),UP,-.375+.07*pp+.05*ins),E=reach(S,tg,ARMU,ARML,nrm(add(add(lt.map(v=>v*s),ft,-.75),UP,-.10))),d=nrm(sub(tg,E)),W=add(E,d,ARML);
+      M[BI['ua'+q]]=frame(S,sub(E,S),ft);M[BI['fa'+q]]=frame(E,d,ft);M[BI['hd'+q]]=frame(W,d,ft);
+      const g=add(W,d,.060),dn=Math.min(.96,Math.max(.2,(g[1]-.02+.10*(1-pp))/1.10)),hz=Math.sqrt(1-dn*dn),b=nrm(add(ft.map(v=>v*(-1+1.5*pp)),lt,s*.42));M[BI['pl'+q]]=frame(g,add(b.map(v=>v*hz),UP,-dn),ft)});
+    return {B:M.map((m,i)=>mul(m,REST[i])),phi,psi,amt,sg,foot,l,f,H,Pt,load:[cl(.5-.62*phi/LMAX,0,1),cl(.5+.62*phi/LMAX,0,1)]}}
+
+  // ---- 셰이더 ----
+  const FOG=`const vec3 HZ=vec3(.36,.50,.77);`,SKIN_VS=`#version 300 es
+  precision highp float;in vec3 p,n;in vec4 bi,bw;in vec2 m;uniform mat4 B[${BN.length}],VP;uniform float sh;uniform vec3 L;out vec3 wp,wn,rp,rn;flat out float mt;out float sd;
+  void main(){mat4 M=B[int(bi.x)]*bw.x+B[int(bi.y)]*bw.y+B[int(bi.z)]*bw.z+B[int(bi.w)]*bw.w;vec4 w=M*vec4(p,1.);wn=mat3(M)*n;rp=p;rn=n;mt=m.x;sd=m.y;if(sh>0.){w.xyz-=L*(max(w.y,0.)/L.y);w.y=.012;}wp=w.xyz;gl_Position=VP*w;}`;
+  const SKIN_FS=`#version 300 es
+  precision highp float;in vec3 wp,wn,rp,rn;flat in float mt;in float sd;uniform float sh;uniform vec3 L,E;uniform vec2 ld;uniform sampler2D T;out vec4 o;
+  float grid(float c,float w){vec3 q=rp/c,d=max(fwidth(q),vec3(1e-4)),g=abs(fract(q-.5)-.5)/d,a=(1.-smoothstep(w,w+1.,g))*(1.-smoothstep(.78,.95,abs(normalize(rn))));float far=1.-smoothstep(.28,.75,max(d.x,max(d.y,d.z)));return max(a.x,max(a.y,a.z))*far;}
+  void main(){if(sh>0.){o=vec4(.09,.17,.38,.34);return;}
+    vec3 N=normalize(wn),V=normalize(E-wp),H=normalize(L+V);if(dot(N,V)<0.)N=-N;float d=max(dot(N,L),0.),w=.5+.5*dot(N,L),r=pow(1.-max(dot(N,V),0.),2.4),s=pow(max(dot(N,H),0.),42.),up=.5+.5*N.y;int k=int(mt+.5);
+    float a=sd>.5?ld.x:sd<-.5?ld.y:0.;vec3 c;
+    if(k==0){c=mix(vec3(.045,.13,.42),vec3(.16,.39,.86),w*w);float g=smoothstep(.45,1.,a)*smoothstep(1.02,.80,rp.y);c=mix(c,mix(vec3(.20,.50,.90),vec3(.58,.85,1.),w),g*.85);c+=vec3(.50,.68,1.)*grid(.0215,.15)*(.42+.35*r);c+=vec3(.55,.80,1.)*r*.85+s*.35;
+      vec2 u=vec2((.125-rp.x)/.25,(rp.y-1.255)/.095);if(rn.z<-.25&&u.x>0.&&u.x<1.&&u.y>0.&&u.y<1.){vec4 t=texture(T,vec2(u.x,1.-u.y));c=mix(c,t.rgb*1.05,t.a);}}
+    else if(k==1){c=mix(vec3(.06,.17,.46),vec3(.24,.50,.92),w);c+=vec3(.6,.78,1.)*grid(.0215,.12)*.40+vec3(.6,.83,1.)*r*.8+s*.8;}
+    else if(k==2){c=mix(vec3(.04,.12,.36),vec3(.18,.42,.85),w);c=mix(c,vec3(.42,.72,1.),smoothstep(.45,1.,a)*.45);c+=vec3(.55,.75,1.)*grid(.024,.1)*.28+vec3(.5,.75,1.)*r*.7+s*.7;}
+    else if(k==3){c=mix(vec3(.30,.42,.66),vec3(.90,.95,1.),w);c+=grid(.017,.1)*.12-r*.1;}
+    else if(k==4){c=mix(vec3(.07,.14,.32),vec3(.22,.42,.78),w);float e=smoothstep(.55,1.,a);c=mix(c,vec3(1.,.66,.16),e*(rn.y<.35||abs(rn.x)>.25?1.:.10));c+=vec3(.6,.8,1.)*r*.35+s*.6;if(abs(fract(rp.z*2.2)-.5)<.03)c+=.25;}
+    else if(k==5){c=mix(vec3(.45,.54,.70),vec3(.96,.98,1.),w)+s*.5;}
+    else if(k==6){c=mix(vec3(.95,.42,.08),vec3(1.,.80,.30),up)+s*1.2+r*vec3(.3,.4,.6);}
+    else if(k==7){c=mix(vec3(.10,.15,.28),vec3(.20,.27,.42),w);vec2 q=vec2(atan(rp.x,-rp.z)*2.2+.5,0.);c=mix(c,vec3(.86,.92,1.),step(.95,fract(q.x))*.9);c=mix(c,vec3(.80,.88,1.),step(.0275,rp.y)+step(rp.y,-.0035));}
+    else if(k==8){c=mix(vec3(.62,.46,.44),vec3(1.,.84,.74),w);}
+    else c=mix(vec3(.50,.60,.78),vec3(.95,.98,1.),w)+s*.5;
+    o=vec4(pow(clamp(c,0.,1.),vec3(.96)),1.);}`;
+  const SKY_VS=`#version 300 es
+  in vec2 p;out vec2 q;void main(){q=p;gl_Position=vec4(p,1.,1.);}`,SKY_FS=`#version 300 es
+  precision highp float;in vec2 q;uniform vec3 R,U,F,tu;uniform vec2 tn;out vec4 o;${FOG}
+  float h(float x){return fract(sin(x*127.1)*43758.5453);}float n1(float x){float i=floor(x),f=fract(x);f=f*f*(3.-2.*f);return mix(h(i),h(i+1.),f);}
+  float h2(vec2 p){p=fract(p*vec2(.1031,.1030));p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x*71.7);}float n2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x),f.y);}
+  // 저 아래 골짜기: 가파를수록 가까이 내려다보여요 (숲 · 강 · 마을 불빛)
+  vec3 valley(vec3 d,float e){vec2 g=vec2(d.x,-d.y*tu.z+d.z*tu.y)/max(-e,.012);float D=length(g),w=fwidth(g.y),fd=1.-smoothstep(.02,.10,w);
+    vec3 c=mix(vec3(.66,.76,.93),vec3(.80,.87,.98),n2(g*3.));c=mix(c,vec3(.17,.29,.44),smoothstep(.50,.60,n2(g*4.+7.)*.45+n2(g*13.)*.3+n2(g*46.)*.25)*.62);
+    float rv=abs(g.x-.32*sin(g.y*2.1)-.10*sin(g.y*5.3));c=mix(c,vec3(.24,.42,.74),smoothstep(.040,.026,rv));
+    vec2 k=g*46.,i=floor(k),f=fract(k)-.5+(vec2(h2(i+11.),h2(i+29.))-.5)*.5;float r=h2(i+3.),sz=.13+.10*h2(i+47.),town=smoothstep(.62,.12,length((g-vec2(.42,2.05))*vec2(1.,.62)))+smoothstep(.40,.08,length(g-vec2(-.55,1.62)));float on=step(1.-.34*town*town,r)*fd;
+    c=mix(c,vec3(.26,.34,.52),on*step(max(abs(f.x)*.8,abs(f.y+.05)),sz));c=mix(c,vec3(.95,.97,1.),on*step(max(abs(f.x)*.8,abs(f.y-sz*.5)),sz*.62));c=mix(c,vec3(1.,.82,.46),on*exp(-dot(f+vec2(0.,sz),f+vec2(0.,sz))*60.)*.9);
+    return mix(c,HZ,1.-exp(-pow(D/3.1,1.7)));}
+  void main(){vec3 d=normalize(F+R*q.x*tn.x+U*q.y*tn.y);float e=dot(d,tu),a=atan(d.x,d.z);vec3 c=mix(vec3(.47,.60,.85),vec3(.115,.20,.46),smoothstep(-.02,.55,e));
+    float st=step(.9975,h(floor(a*190.)+floor(e*190.)*57.));c+=st*smoothstep(.16,.5,e)*.55;
+    for(int i=0;i<3;i++){float f=float(i),s=3.2+f*2.6,m=.155-.055*f+(n1(a*s+f*9.)-.5)*(.17-.03*f)+(n1(a*s*4.3+f*3.)-.5)*.045+(n1(a*s*15.)-.5)*.012;float k=smoothstep(.0025,-.0025,e-m);vec3 mc=mix(vec3(.39,.52,.79),vec3(.27,.40,.69),f/2.);float sn=smoothstep(.0,.09,e-m+.10+(n1(a*41.+f)-.5)*.05);mc=mix(mc,vec3(.70,.80,.96),sn*(.55-.15*f));c=mix(c,mc,k);}
+    c=mix(c,HZ,smoothstep(.055,-.06,e));vec3 vl=valley(d,e);c=mix(c,vl,smoothstep(-.06,-.12,e)*smoothstep(.0,.035,d.y));o=vec4(c,1.);}`;
+  const GND_VS=`#version 300 es
+  precision highp float;in vec2 p;uniform mat4 VP;out vec3 w;void main(){w=vec3(p.x,0.,p.y);gl_Position=VP*vec4(w,1.);}`,GND_FS=`#version 300 es
+  precision highp float;in vec3 w;uniform vec3 E,L;uniform float oz;out vec4 o;${FOG}
+  float h(vec2 p){p=fract(p*vec2(.1031,.1030));p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x*71.7);}float n2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}
+  float rib(float x,float per){float q=x/per,d=fwidth(q);return (.5+.5*cos(q*6.28319))*(1.-smoothstep(.22,.62,d))+.5*smoothstep(.22,.62,d);}
+  void main(){vec2 q=vec2(w.x,w.z+oz);float D=distance(E,w),wob=(n2(q*vec2(.5,.22))-.5)*.05;float s=0.;
+    s+=(rib(q.x+wob,.105)-.5)*.17+(rib(q.x+wob,.42)-.5)*.10+(rib(q.x+wob*2.,1.7)-.5)*.055;s+=(n2(q*vec2(.12,.045))-.5)*.13+(n2(q*vec2(9.,3.))-.5)*.05;
+    float edge=smoothstep(8.5,12.5,abs(q.x)+(n2(q*.3)-.5)*3.);s=mix(s,(n2(q*.7)-.5)*.20+(n2(q*3.)-.5)*.06,edge);
+    vec3 c=mix(vec3(.62,.72,.90),vec3(.955,.975,1.),clamp(.66+s*1.25,0.,1.));float gl=step(.9965,h(floor(q*vec2(70.,70.))));c+=gl*(1.-smoothstep(3.,11.,D))*.35;
+    float fog=1.-exp(-pow(D/62.,1.55));c=mix(c,HZ,clamp(fog,0.,1.));o=vec4(c,1.);}`;
+  const TREE_VS=`#version 300 es
+  precision highp float;in vec3 p,n,c;uniform mat4 VP;uniform float dz;uniform vec2 tl;out vec3 w,N,C;void main(){w=vec3(p.x,p.y*tl.x,p.z-p.y*tl.y+dz);N=n;C=c;gl_Position=VP*vec4(w,1.);}`,TREE_FS=`#version 300 es
+  precision highp float;in vec3 w,N,C;uniform vec3 E,L;out vec4 o;${FOG}void main(){float D=distance(E,w),k=.5+.5*dot(normalize(N),L);vec3 c=C*mix(vec3(.38,.46,.72),vec3(1.05,1.06,1.10),k);o=vec4(mix(c,HZ,1.-exp(-pow(D/82.,1.6))),smoothstep(1.2,3.2,D));}`;
+  const RIB_VS=`#version 300 es
+  precision highp float;in vec4 p;uniform mat4 VP;out vec2 q;out float y;void main(){q=vec2(p.y,p.w);gl_Position=VP*vec4(p.x,.018,p.z,1.);}`,RIB_FS=`#version 300 es
+  precision highp float;in vec2 q;out vec4 o;void main(){float e=1.-smoothstep(.62,1.,abs(q.x));vec3 c=mix(vec3(.80,.52,.10),vec3(.96,.70,.24),1.-abs(q.x));o=vec4(c,e*q.y);}`;
+  const PT_VS=`#version 300 es
+  precision highp float;in vec4 p;in float a;uniform mat4 VP;uniform float px;out float A;void main(){gl_Position=VP*vec4(p.xyz,1.);gl_PointSize=clamp(p.w*px/gl_Position.w,1.,90.);A=a;}`,PT_FS=`#version 300 es
+  precision highp float;in float A;out vec4 o;void main(){float d=length(gl_PointCoord-.5)*2.;o=vec4(1.,1.,1.,A*pow(max(0.,1.-d),1.4));}`;
+
+  let gl=null,cv=null,R=null,dom=null,raf=0,on=false,Zs=0,last=0,T=0,cam=null,slow=false,onExit=null,sp=[],fl=null,tw=null,HUDn=-1;
+  function prog(v,f){const p=gl.createProgram();[[gl.VERTEX_SHADER,v],[gl.FRAGMENT_SHADER,f]].forEach(([t,s])=>{const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(x));gl.attachShader(p,x)});gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));
+    const u={},a={};for(let i=0;i<gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);i++){const n=gl.getActiveUniform(p,i).name.replace('[0]','');u[n]=gl.getUniformLocation(p,n)}for(let i=0;i<gl.getProgramParameter(p,gl.ACTIVE_ATTRIBUTES);i++){const n=gl.getActiveAttrib(p,i).name;a[n]=gl.getAttribLocation(p,n)}return {p,u,a}}
+  function vao(P,bufs,ix){const v=gl.createVertexArray();gl.bindVertexArray(v);const B={};for(const [n,d,s,dyn] of bufs){B[n]=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,B[n]);gl.bufferData(gl.ARRAY_BUFFER,d,dyn?gl.DYNAMIC_DRAW:gl.STATIC_DRAW);if(P.a[n]==null)continue;gl.enableVertexAttribArray(P.a[n]);gl.vertexAttribPointer(P.a[n],s,gl.FLOAT,false,0,0)}
+    if(ix){const b=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,b);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,ix,gl.STATIC_DRAW)}gl.bindVertexArray(null);return {v,B,n:ix?ix.length:0}}
+  function forest(){const p=[],n=[],c=[];let sd=7;const r=()=>(sd=(sd*16807)%2147483647)/2147483647,tri=(a,b,d,col,m)=>{const q=nrm(crs(sub(b,a),sub(d,a)));[a,b,d].forEach((v,i)=>{p.push(...v);n.push(...(m?m[i]:q));c.push(...col)})};
+    for(let i=0;i<74;i++){const s=i%2?1:-1,x=s*(11.5+Math.pow(r(),1.5)*30),z=-CHUNK/2+CHUNK*(i+r())/74,h=4.2+r()*5.2,w=h*(.20+r()*.05),g=.8+r()*.45,lay=5,tw=r()*6;
+      const ring=(y,q,a)=>[x+Math.cos(a)*q,y,z+Math.sin(a)*q];for(let k=0;k<6;k++){const a=k/6*6.283,b=(k+1)/6*6.283,q=h*.022;tri(ring(0,q,a),ring(h*.2,q,a),ring(0,q,b),[.24,.17,.15]);tri(ring(0,q,b),ring(h*.2,q,a),ring(h*.2,q,b),[.24,.17,.15])}
+      for(let j=0;j<lay;j++){const y0=h*(.13+j*.165),y1=y0+h*(.34-.02*j),q=w*(1-j*.18),N=11,tip=[x,y1,z];for(let k=0;k<N;k++){const a=tw+j+k/N*6.283,b=tw+j+(k+1)/N*6.283,m=(a+b)/2,jr=q*(.86+.28*r()),A=ring(y0,q*.80,a),B=ring(y0,q*.80,b),C=ring(y0-h*.022,jr*1.1,m),nn=v=>nrm([Math.cos(v),.55,Math.sin(v)]),gr=[.10*g,.24*g,.25*g];
+          tri(A,tip,C,gr,[nn(a),nn(m),nn(m)]);tri(C,tip,B,gr,[nn(m),nn(m),nn(b)]);
+          const hi=mixv(C,tip,.42+.2*r()),sA=mixv(A,tip,.52),sB=mixv(B,tip,.52),o=v=>add(v,nn(m),.02);if(r()<.86){tri(o(sA),o(tip),o(hi),[.88,.93,1.],[nn(a),nn(m),UP]);tri(o(hi),o(tip),o(sB),[.88,.93,1.],[UP,nn(m),nn(b)])}}}}
+    return [new Float32Array(p),new Float32Array(n),new Float32Array(c)]}
+  function setup(){if(gl)return true;cv=dom.querySelector('canvas');gl=cv.getContext('webgl2',{antialias:true,stencil:true,alpha:false,powerPreference:'high-performance'});if(!gl)return false;
+    if(!G.count)build();R={};const F=a=>new Float32Array(a);R.sk=prog(SKIN_VS,SKIN_FS);R.skV=vao(R.sk,[['p',F(G.p),3],['n',F(G.n),3],['bi',F(G.bi),4],['bw',F(G.bw),4],['m',F(G.m),2]],new Uint32Array(G.ix));
+    R.sky=prog(SKY_VS,SKY_FS);R.skyV=vao(R.sky,[['p',F([-1,-1,3,-1,-1,3]),2]]);
+    R.gd=prog(GND_VS,GND_FS);{const q=[],X=[-160,-60,-24,-12,-6,0,6,12,24,60,160],Q=[-240,-120,-60,-30,-15,-8,-4,0,4,8,15,30,60,120,240,420];for(let i=0;i<X.length-1;i++)for(let j=0;j<Q.length-1;j++)q.push(X[i],Q[j],X[i],Q[j+1],X[i+1],Q[j],X[i+1],Q[j],X[i],Q[j+1],X[i+1],Q[j+1]);R.gdV=vao(R.gd,[['p',F(q),2]]);R.gdN=q.length/2}
+    R.tr=prog(TREE_VS,TREE_FS);{const [p,n,c]=forest();R.trV=vao(R.tr,[['p',p,3],['n',n,3],['c',c,3]]);R.trN=p.length/3}
+    R.rb=prog(RIB_VS,RIB_FS);R.rbD=F(2*190*2*4);R.rbV=vao(R.rb,[['p',R.rbD,4,1]]);
+    R.pt=prog(PT_VS,PT_FS);R.ptD=F(900*4);R.ptA=F(900);R.ptV=vao(R.pt,[['p',R.ptD,4,1],['a',R.ptA,1,1]]);
+    const c=document.createElement('canvas');c.width=512;c.height=196;const x=c.getContext('2d');x.font='900 118px "Malgun Gothic","Noto Sans KR",system-ui,sans-serif';x.textBaseline='middle';const a='나의 ',b='마을',w=x.measureText(a).width,o=(512-w-x.measureText(b).width)/2;x.fillStyle='#fff';x.fillText(a,o,100);x.fillStyle='#ffb02e';x.fillText(b,o+w,100);
+    R.tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,R.tex);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,c);gl.generateMipmap(gl.TEXTURE_2D);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    fl=[...Array(260)].map(()=>[Math.random()*16-8,Math.random()*7,Math.random()*16-8,.012+Math.random()*.02,Math.random()*6]);
+    cv.addEventListener('webglcontextlost',e=>{e.preventDefault();gl=null;R=null;if(on)leave()});return true}
+
+  function seed(h){PH=h;hist=[];for(let d=78;d>=0;d-=.2)hist.push([Zs-d,PX(h-K*d),dirAt(h-K*d)])}
+  function draw(now){raf=requestAnimationFrame(draw);const real=Math.min(.05,(now-(last||now))/1000),dt=real*(slow?.32:.78);last=now;{const g=goal(),q=1-Math.exp(-real*3);SLOPE+=(g[0]-SLOPE)*q;V+=(g[1]-V)*q;AMP+=(g[2]-AMP)*q;K+=(g[3]-K)*q;POLE+=(g[4]-POLE)*q}T+=dt;Zs+=V*dt;PH=(PH+K*V*dt)%6.28319;if(Zs>WRAP){Zs-=WRAP;hist.forEach(a=>a[0]-=WRAP)}
+    hist.push([Zs,PX(PH),dirAt(PH)]);if(hist.length>4000)hist.splice(0,1500);
+    const dpr=Math.min(2,devicePixelRatio||1),w=Math.max(2,Math.round(cv.clientWidth*dpr)),h=Math.max(2,Math.round(cv.clientHeight*dpr));if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}
+    const S=pose(PH,T);
+    // 카메라: 처음엔 산 위 높은 곳에서 내려다보다가 뒤로 내려앉아요
+    cam.t+=real;const q=1-Math.exp(-real*4.2);cam.yaw+=(cam.yawT-cam.yaw)*q;cam.pit+=(cam.pitT-cam.pit)*q;cam.dist+=(cam.distT-cam.dist)*q;cam.x+=(S.Pt[0]*Math.max(.86,1-.3/AMP)-cam.x)*(1-Math.exp(-dt*5));
+    const e0=1-sst(0,2.8,cam.t),pit=Math.max(.03,cam.pit-Math.max(-.02,(SLOPE-.33)*.32)*Math.max(0,Math.cos(cam.yaw))*(1-e0))+e0*.52,ds=cam.dist*(1+e0*3.4),asp=w/h,fov=Math.tan(.335)*cl(1.12/asp,1,2.55),tg=[cam.x,.80+e0*.5,.25],cp=Math.cos(pit),E=add(tg,[Math.sin(cam.yaw)*cp*ds,Math.sin(pit)*ds,-Math.cos(cam.yaw)*cp*ds]);E[1]=Math.max(.25,E[1]);
+    const tu=[0,Math.cos(SLOPE),-Math.sin(SLOPE)],Fw=nrm(sub(tg,E)),Rt=nrm(crs(Fw,tu)),Up=crs(Rt,Fw),n=.12,f=520,vm=[Rt[0],Up[0],-Fw[0],0,Rt[1],Up[1],-Fw[1],0,Rt[2],Up[2],-Fw[2],0,-dot(Rt,E),-dot(Up,E),dot(Fw,E),1],pm=[1/(fov*asp),0,0,0,0,1/fov,0,0,0,-.06,-(f+n)/(f-n),-1,0,0,-2*f*n/(f-n),0],VP=mul(pm,vm),L=nrm([.55,.80,-.30]);
+    gl.viewport(0,0,w,h);gl.depthMask(true);gl.clear(gl.DEPTH_BUFFER_BIT|gl.STENCIL_BUFFER_BIT);gl.disable(gl.BLEND);gl.disable(gl.DEPTH_TEST);gl.disable(gl.CULL_FACE);
+    let P=R.sky;gl.useProgram(P.p);gl.uniform3fv(P.u.R,Rt);gl.uniform3fv(P.u.U,Up);gl.uniform3fv(P.u.F,add(Fw,Up,.06*fov));gl.uniform3fv(P.u.tu,tu);gl.uniform2f(P.u.tn,fov*asp,fov);gl.bindVertexArray(R.skyV.v);gl.drawArrays(gl.TRIANGLES,0,3);
+    gl.enable(gl.DEPTH_TEST);P=R.gd;gl.useProgram(P.p);gl.uniformMatrix4fv(P.u.VP,false,VP);gl.uniform3fv(P.u.E,E);gl.uniform1f(P.u.oz,Zs);gl.bindVertexArray(R.gdV.v);gl.drawArrays(gl.TRIANGLES,0,R.gdN);
+    // 지나온 길: 두 스키가 남긴 주황 선
+    gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);{let o=0;const D=R.rbD,st=.235*cl(6.28319/K/28,1,1.6);for(const s of [1,-1])for(let i=0,j=hist.length-1;i<190;i++){const d=.55+i*st,z=Zs-d;while(j>1&&hist[j-1][0]>z)j--;const p=hist[Math.max(0,j-1)],n=hist[j],k=cl((z-p[0])/((n[0]-p[0])||1),0,1),a=p[2]+(n[2]-p[2])*k,x=p[1]+(n[1]-p[1])*k+Math.cos(a)*s*.175,zz=-d-Math.sin(a)*s*.175,al=Math.min(1,(190-i)/50)*Math.min(1,i/3+.3);for(const e of [1,-1]){D[o++]=x+Math.cos(a)*e*.036;D[o++]=e;D[o++]=zz-Math.sin(a)*e*.036;D[o++]=al}}
+      P=R.rb;gl.useProgram(P.p);gl.uniformMatrix4fv(P.u.VP,false,VP);gl.bindVertexArray(R.rbV.v);gl.bindBuffer(gl.ARRAY_BUFFER,R.rbV.B.p);gl.bufferSubData(gl.ARRAY_BUFFER,0,D);gl.depthMask(false);gl.drawArrays(gl.TRIANGLE_STRIP,0,380);gl.drawArrays(gl.TRIANGLE_STRIP,380,380)}
+    // 그림자 → 스키어
+    P=R.sk;gl.useProgram(P.p);gl.uniformMatrix4fv(P.u.VP,false,VP);gl.uniformMatrix4fv(P.u.B,false,new Float32Array(S.B.flat()));gl.uniform3fv(P.u.L,L);gl.uniform3fv(P.u.E,E);gl.uniform2fv(P.u.ld,S.load);gl.bindTexture(gl.TEXTURE_2D,R.tex);gl.bindVertexArray(R.skV.v);
+    gl.enable(gl.STENCIL_TEST);gl.stencilFunc(gl.EQUAL,0,255);gl.stencilOp(gl.KEEP,gl.KEEP,gl.INCR);gl.uniform1f(P.u.sh,1);gl.drawElements(gl.TRIANGLES,R.skV.n,gl.UNSIGNED_INT,0);gl.disable(gl.STENCIL_TEST);
+    gl.depthMask(true);gl.disable(gl.BLEND);gl.uniform1f(P.u.sh,0);gl.drawElements(gl.TRIANGLES,R.skV.n,gl.UNSIGNED_INT,0);
+    // 나무 (같은 숲 덩어리를 이어 붙임)
+    gl.enable(gl.BLEND);P=R.tr;gl.useProgram(P.p);gl.uniformMatrix4fv(P.u.VP,false,VP);gl.uniform3fv(P.u.E,E);gl.uniform3fv(P.u.L,L);gl.uniform2f(P.u.tl,Math.cos(SLOPE),Math.sin(SLOPE));gl.bindVertexArray(R.trV.v);const m=Zs%CHUNK;for(let i=-2;i<=3;i++){gl.uniform1f(P.u.dz,i*CHUNK-m);gl.drawArrays(gl.TRIANGLES,0,R.trN)}
+    // 튀는 눈가루 + 내리는 눈
+    const out=S.sg>0?'R':'L',sn=S.amt>.35?Math.min(9,S.amt*S.amt*420*V/V0*dt):0;for(let i=0;i<sn+Math.random()-.5;i++){const u=Math.random()*1.2-.75,b=add(add(S.foot[Math.random()<.78?out:out==='R'?'L':'R'],S.f,u),S.l,-S.sg*.04);sp.push({p:[b[0],.03,b[2]],v:add(add(S.l.map(v=>v*-S.sg*(1.1+Math.random()*2.6)*S.amt),UP,.5+Math.random()*2.1*S.amt),S.f,V*(.30+Math.random()*.35)),t:0,d:.45+Math.random()*.65,s:.05+Math.random()*.13})}
+    if(sp.length>620)sp.splice(0,sp.length-620);let c=0;sp=sp.filter(a=>{a.t+=dt;if(a.t>a.d)return false;a.v[1]-=5.2*dt;a.p=add(a.p,a.v,dt);a.p[2]-=V*Math.cos(0)*dt;if(a.p[1]<0)a.p[1]=0;const k=a.t/a.d;R.ptD.set([...a.p,a.s*(1+k*2.2)],c*4);R.ptA[c++]=.60*(1-k)*Math.min(1,k*9+.2);return true});
+    fl.forEach(a=>{a[1]-=(.55+a[3]*18)*dt;a[2]-=V*.55*dt;a[0]+=Math.sin(T*1.3+a[4])*.25*dt;if(a[1]<0)a[1]+=7;a[2]=((a[2]+8)%16+16)%16-8;R.ptD.set([E[0]+Fw[0]*6+a[0],a[1],E[2]+Fw[2]*6+a[2],a[3]*1.7],c*4);R.ptA[c++]=.75});
+    P=R.pt;gl.useProgram(P.p);gl.uniformMatrix4fv(P.u.VP,false,VP);gl.uniform1f(P.u.px,h/(2*fov));gl.bindVertexArray(R.ptV.v);gl.bindBuffer(gl.ARRAY_BUFFER,R.ptV.B.p);gl.bufferSubData(gl.ARRAY_BUFFER,0,R.ptD);gl.bindBuffer(gl.ARRAY_BUFFER,R.ptV.B.a);gl.bufferSubData(gl.ARRAY_BUFFER,0,R.ptA);gl.depthMask(false);gl.drawArrays(gl.POINTS,0,c);gl.depthMask(true);gl.bindVertexArray(null);
+    sound(S,dt,Rt,E,ds);hud(S)}
+
+  // ---- 소리 (2026-12-28) ---- 녹음 파일 없이 그 자리에서 만들어요. 자세(기울기 · 바깥발)를 그대로 따라가서 그림과 소리가 어긋나지 않아요.
+  let want=true,A=null,NB=null,pSg=0,pAmt=0;try{want=localStorage.getItem('mv_skisnd')!=='off'}catch(_){}
+  const playing=()=>!!A&&A.C.state==='running';
+  function noises(C){if(NB&&NB.C===C)return NB;const r=C.sampleRate,n=r*5|0,mk=f=>{const b=C.createBuffer(1,n,r);f(b.getChannelData(0));return b};
+    // 눈 알갱이가 부서지는 소리: 아주 짧은 알갱이를 불규칙하게 뿌려요 (끝은 처음으로 이어짐)
+    return NB={C,white:mk(d=>{for(let i=0;i<n;i++)d[i]=Math.random()*2-1}),grit:mk(d=>{for(let i=0;i<n;i+=1+(-Math.log(1-Math.random())*r/240|0)){const a=.25+.75*Math.pow(Math.random(),3),l=r*(.0012+Math.random()*.005);for(let j=0;j<l*4;j++)d[(i+j)%n]+=a*(Math.random()*2-1)*Math.exp(-j/l)}})}}
+  function sndStart(){if(A){if(A.C.state==='suspended')A.C.resume();return}
+    // 브라우저는 사람이 한 번 누르기 전에는 소리를 막아요 → 그때까지는 만들지 않고 기다려요
+    if(!want||(navigator.userActivation&&!navigator.userActivation.hasBeenActive))return;
+    try{const C=typeof heatAudio==='function'?heatAudio():new (window.AudioContext||window.webkitAudioContext)();if(!C)return;const N=noises(C),src=[],g=v=>{const x=C.createGain();x.gain.value=v;return x},flt=(type,f,q)=>{const x=C.createBiquadFilter();x.type=type;x.frequency.value=f;x.Q.value=q;return x};
+      const out=g(0),lim=C.createDynamicsCompressor(),an=C.createAnalyser(),pan=C.createStereoPanner?C.createStereoPanner():g(1),ski=g(1);an.fftSize=2048;lim.threshold.value=-10;lim.ratio.value=8;lim.attack.value=.004;lim.release.value=.18;ski.connect(pan).connect(lim).connect(out).connect(an).connect(C.destination);
+      const lay=(buf,at,rate,to,...fs)=>{const s=C.createBufferSource(),v=g(0);s.buffer=buf;s.loop=true;s.playbackRate.value=rate;[...fs,v,to].reduce((a,b)=>(a.connect(b),b),s);s.start(0,at);src.push(s);return {s,v:v.gain,f:fs[0].frequency}};
+      A={C,out,an,pan:pan.pan||null,ski,lim,src,buf:new Float32Array(an.fftSize),glide:lay(N.white,0,1,ski,flt('lowpass',650,.4)),edge:lay(N.white,1.3,1,ski,flt('bandpass',1700,.75),flt('highpass',700,.5)),low:lay(N.white,2.4,1,ski,flt('bandpass',230,.9)),grit:lay(N.grit,0,1,ski,flt('bandpass',2900,.6)),wind:lay(N.white,3.1,.7,lim,flt('bandpass',420,1.1))};pSg=0}
+    catch(e){console.error('스키 소리',e);A=null}}
+  function sndStop(sec){const a=A;if(!a)return;A=null;const t=a.C.currentTime;a.out.gain.cancelScheduledValues(t);a.out.gain.setTargetAtTime(0,t,sec/4);a.src.forEach(s=>s.stop(t+sec+.05));setTimeout(()=>[a.out,a.lim,a.an,a.ski].forEach(x=>x.disconnect()),(sec+.2)*1000)}
+  // 폴을 콕 찍는 소리
+  function tock(v){const C=A.C,t=C.currentTime,s=C.createBufferSource(),f=C.createBiquadFilter(),g=C.createGain();s.buffer=NB.white;f.type='bandpass';f.frequency.value=1500;f.Q.value=2.2;g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(v,t+.004);g.gain.exponentialRampToValueAtTime(.0001,t+.085);s.connect(f).connect(g).connect(A.ski);s.start(t,Math.random()*4,.12)}
+  function sound(S,dt,Rt,E,ds){if(!A)return;const t=A.C.currentTime,u=cl(V/V0,.6,1.45),k=(slow?.62:1)*cl(u,.8,1.28),to=(p,v,s=.05)=>p.setTargetAtTime(v,t,s),e=Math.pow(S.amt,1.25),bite=cl((S.amt-pAmt)/Math.max(dt,.004)*.5,0,1),hear=HUDn===3,foot=S.foot[S.sg>0?'R':'L'],d=sub(foot,E);pAmt=S.amt;
+    to(A.out.gain,document.hidden?0:.8*Math.pow(cl(5/ds,.05,1.5),.8),.12);
+    to(A.ski.gain,hear?1.3:1,.3);to(A.glide.v,.10*k+.05*e);to(A.edge.v,(.03+.62*e+.16*bite*S.amt)*k);to(A.edge.f,(1100+1250*e+300*bite)*(slow?.72:1)*Math.sqrt(u));to(A.low.v,(.05+.5*e)*k);to(A.grit.v,(.05+.75*e)*k);to(A.grit.s.playbackRate,slow?.5:1);
+    to(A.wind.v,(hear?.05:.15)*(slow?.62:1)*u*u*(1+.35*Math.sin(T*.7)+.2*Math.sin(T*1.9)),.2);to(A.wind.f,(400+110*Math.sin(T*.53))*u,.2);if(A.pan)to(A.pan,cl(dot(sub(foot,S.Pt),Rt)*1.8+dot(d,Rt)/ds*.8,-.75,.75),.08);
+    if(pSg&&pSg!==S.sg)tock(.55*k*POLE+.02);pSg=S.sg}
+  document.addEventListener('visibilitychange',()=>{if(A)A.out.gain.setTargetAtTime(0,A.C.currentTime,.06)});   // 다른 탭으로 가면 조용히 · 돌아오면 sound() 가 다시 키워요
+
+  // ---- 글 안내 ----
+  const TIPS=[['새 바깥 스키에 일찍 올라타요','턴이 시작되기 전에 바깥 다리로 체중을 옮겨요'],['들어갈 때는 몸을 높게','다리를 펴고 키가 커지는 느낌으로 들어가요'],['스키를 눕혀요','발목 → 무릎 → 골반 순서로 기울여요'],['스키 소리를 들어 봐요','드드득 튀지 않고 조용하면 잘 탄 거예요']];
+  function hud(S){const n=Math.floor(Math.max(0,cam.t-1.6)/5.2)%4;if(n!==HUDn){HUDn=n;const b=dom.querySelector('.skcap');b.innerHTML=`<b>${TIPS[n][0]}</b><small>${TIPS[n][1]}</small>`;b.style.animation='none';void b.offsetWidth;b.style.animation='';dom.querySelectorAll('.sktips li').forEach((l,i)=>l.classList.toggle('on',i===n))}
+    const c=dom.querySelector('.sksnd canvas'),x=c.getContext('2d');x.clearRect(0,0,c.width,c.height);x.fillStyle='#ffb02e';const live=playing();if(live)A.an.getFloatTimeDomainData(A.buf);for(let i=0;i<34;i++){const k=live?cl(A.buf[i*60]*60,-16,16):0;x.beginPath();x.arc(8+i*12.2,20+k,3.1,0,6.3);x.fill()}   // 지금 나는 소리의 실제 물결
+    const bs=dom.querySelector('[data-snd]'),w=live?'🔊 소리 켜짐':want?'🔈 눌러서 소리 켜기':'🔇 소리 꺼짐';if(bs.textContent!==w)bs.textContent=w;
+    const o=S.sg>0?'오른발':'왼발',t=S.amt>.4?`바깥 다리 · ${o}`:'다음 턴 준비';const e=dom.querySelector('.skleg');if(e.textContent!==t)e.textContent=t}
+  const CSS=`#skiRun{position:absolute;inset:0;z-index:36;background:#5c7fc4;opacity:0;transition:opacity .75s ease;overflow:hidden}#skiRun.in{opacity:1}#skiRun>canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}#skiRun>canvas:active{cursor:grabbing}
+  #skiRun .sktop{position:absolute;left:14px;right:14px;top:12px;display:flex;flex-direction:column;gap:12px;pointer-events:none}#skiRun .skbar>*{pointer-events:auto}#skiRun .skbar>i{flex-basis:100%;height:0}#skiRun .skbar{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}#skiRun .skgr{display:flex;margin-left:10px;gap:6px;justify-content:flex-end;align-items:center}#skiRun .skgr span{color:#fff;font-size:13px;font-weight:800;text-shadow:0 1px 3px rgba(8,12,24,.8);margin-right:2px}#skiRun button{border:0;border-radius:12px;padding:8px 13px;font:700 13px/1.2 inherit;font-family:inherit;background:rgba(8,12,24,.72);color:#fff;cursor:pointer}#skiRun button:hover{background:rgba(8,12,24,.9)}#skiRun button[aria-pressed=true]{background:#ffb02e;color:#1c1508}#skiRun button.out{background:#fff;color:#16203a}#skiRun button:focus-visible{outline:3px solid #ffb02e;outline-offset:2px}
+  #skiRun .skcap{align-self:center;background:#05070c;color:#fff;border-radius:12px;padding:11px 24px 12px;text-align:center;white-space:nowrap;animation:skpop .45s ease;pointer-events:none}#skiRun .skcap b{display:block;font-size:clamp(20px,2.6vw,32px);font-weight:900;letter-spacing:-.01em}#skiRun .skcap small{display:block;margin-top:4px;font-size:14px;font-weight:600;color:#cfd9ee}@keyframes skpop{from{opacity:0;transform:translateY(-10px)}}
+  #skiRun .skbot{position:absolute;left:18px;right:18px;bottom:18px;display:flex;align-items:flex-end;justify-content:space-between;gap:14px;pointer-events:none}#skiRun .sktips{list-style:none;margin:0;padding:12px 16px;border-radius:14px;background:rgba(8,14,32,.62);color:#c9d5ee;font-size:14px;font-weight:600;line-height:1.75}#skiRun .sktips li.on{color:#fff;font-weight:800}#skiRun .sktips li.on::marker{color:#ffb02e}#skiRun .sktips li{margin-left:18px;list-style:decimal}
+  #skiRun .sksnd{background:#05070c;border-radius:12px;padding:10px 16px;color:#fff;font-size:13px;font-weight:800;width:min(250px,34vw)}#skiRun .sksnd canvas{width:100%;height:auto;display:block;margin-top:2px}#skiRun .skleg{color:#8fd0ff;font-weight:700;float:right}`;
+  const VIEW={back:[0,.235,5.0],side:[1.25,.16,4.9],front:[2.86,.20,5.2]};
+  const press=v=>dom.querySelectorAll('[data-v]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===v));
+  function view(v){const [y,p,d]=VIEW[v];cam.yawT=y+Math.round((cam.yaw-y)/6.28319)*6.28319;cam.pitT=p;cam.distT=d;press(v)}
+  function open(exit){if(on)return true;onExit=exit;if(!dom){const s=document.createElement('style');s.textContent=CSS;document.head.appendChild(s)}
+    if(!dom){dom=document.createElement('div');dom.id='skiRun';dom.setAttribute('role','region');dom.setAttribute('aria-label','스킹 동작 3D 화면');dom.innerHTML=`<canvas></canvas><div class="sktop"><div class="skbar"><button type="button" data-v="back" aria-pressed="true">뒤에서</button><button type="button" data-v="side" aria-pressed="false">옆에서</button><button type="button" data-v="front" aria-pressed="false">앞에서</button><button type="button" data-slow aria-pressed="false">천천히</button><button type="button" data-snd>🔊 소리 켜짐</button><i></i><div class="skgr" role="group" aria-label="턴 길이"><span>턴</span>${Object.entries(TURN).map(([k,g])=>`<button type="button" data-t="${k}" aria-pressed="${k===turn}">${g[0]}</button>`).join('')}</div><div class="skgr" role="group" aria-label="경사도"><span>경사도</span>${Object.entries(GRADE).map(([k,g])=>`<button type="button" data-g="${k}" aria-pressed="${k===grade}">${g[0]} ${g[1]}°</button>`).join('')}</div></div><div class="skcap"></div></div>
+      <div class="skbot"><ol class="sktips">${TIPS.map(t=>`<li>${t[0]}</li>`).join('')}</ol><div class="sksnd">스키 소리 <span class="skleg"></span><canvas width="420" height="40"></canvas></div></div>`;
+      dom.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;b.blur();if(b.dataset.v)view(b.dataset.v);else if(b.dataset.t){turn=b.dataset.t;try{localStorage.setItem('mv_skiturn',turn)}catch(_){}dom.querySelectorAll('[data-t]').forEach(x=>x.setAttribute('aria-pressed',x===b))}else if(b.dataset.g){grade=b.dataset.g;try{localStorage.setItem('mv_skigrade',grade)}catch(_){}dom.querySelectorAll('[data-g]').forEach(x=>x.setAttribute('aria-pressed',x===b))}else if('slow' in b.dataset){slow=!slow;b.setAttribute('aria-pressed',slow)}else if('snd' in b.dataset){want=!playing();try{localStorage.setItem('mv_skisnd',want?'on':'off')}catch(_){}if(want)sndStart();else sndStop(.15)}else leave()});
+      dom.addEventListener('pointerup',e=>{if(want&&!playing()&&!e.target.closest('button'))sndStart()});
+      const c=dom.querySelector('canvas');const P=new Map();let g=null,pz=0;const gap=()=>{const [a,b]=[...P.values()];return Math.hypot(a[0]-b[0],a[1]-b[1])||1};   // 한 손가락: 돌리기 · 두 손가락: 확대
+      c.addEventListener('pointerdown',e=>{P.set(e.pointerId,[e.clientX,e.clientY]);g=[e.clientX,e.clientY];if(P.size===2)pz=gap();try{c.setPointerCapture(e.pointerId)}catch(_){}});
+      c.addEventListener('pointermove',e=>{if(!P.has(e.pointerId))return;P.set(e.pointerId,[e.clientX,e.clientY]);if(P.size>1){const d=gap();cam.distT=cl(cam.distT*pz/d,2.6,14);pz=d;return}cam.yawT-=(e.clientX-g[0])*.0075;cam.pitT=cl(cam.pitT+(e.clientY-g[1])*.005,.03,1.25);g=[e.clientX,e.clientY];press('')});
+      ['pointerup','pointercancel'].forEach(k=>c.addEventListener(k,e=>{P.delete(e.pointerId);g=[...P.values()][0]||null}));
+      c.addEventListener('wheel',e=>{e.preventDefault();cam.distT=cl(cam.distT*Math.exp(e.deltaY*.0012),2.6,14)},{passive:false})}
+    document.querySelector('.stage').appendChild(dom);cam={yaw:0,yawT:0,pit:.235,pitT:.235,dist:5.0,distT:5.0,x:0,t:0};HUDn=-1;last=0;sp=[];Zs=0;[SLOPE,V,AMP,K,POLE]=goal();seed(0);press('back');
+    try{if(!setup())throw new Error('WebGL2 없음')}catch(e){console.error('스킹 동작',e);dom.remove();gl=null;return false}
+    on=true;window.SKI_ON=true;sndStart();clearTimeout(tw);cancelAnimationFrame(raf);raf=requestAnimationFrame(t=>{draw(t);dom.classList.add('in')});return true}
+  function close(){if(!on)return;on=false;window.SKI_ON=false;sndStop(.7);dom.classList.remove('in');clearTimeout(tw);tw=setTimeout(()=>{cancelAnimationFrame(raf);dom.remove()},780)}
+  function leave(){close();if(onExit)onExit()}
+  document.addEventListener('keydown',e=>{if(!on||/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName))return;if(/^(Arrow|[wasdWASD]$)/.test(e.key)){e.stopImmediatePropagation();e.preventDefault()}},true);
+  return {open,close,get on(){return on},_t:{pose,get v(){return [SLOPE,V,AMP,K]},get h(){return PH},seed,cam:()=>cam,snd:()=>A,get z(){return Zs},set z(v){Zs=v},G}}})();
+
+const msg=document.getElementById('msg');
+// 안내 글이 먼저 보이도록 한 박자 쉬고 시작해요
+requestAnimationFrame(()=>setTimeout(()=>{
+  const again=()=>{msg.innerHTML='<div>화면이 멈췄어요</div><button type="button">다시 시작</button>';msg.querySelector('button').onclick=()=>location.reload()};
+  if(!SkiRun.open(again))msg.textContent='이 브라우저에서는 3D 화면을 열 수 없어요';
+},30));
+</script>
+</body>
+</html>
