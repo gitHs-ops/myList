@@ -325,7 +325,8 @@ const SkiRun=(()=>{
       c.addEventListener('pointermove',e=>{if(!P.has(e.pointerId))return;P.set(e.pointerId,[e.clientX,e.clientY]);if(P.size>1){const d=gap();cam.distT=cl(cam.distT*pz/d,2.6,14);pz=d;return}cam.yawT-=(e.clientX-g[0])*.0075;cam.pitT=cl(cam.pitT+(e.clientY-g[1])*.005,.03,1.25);g=[e.clientX,e.clientY];press('')});
       ['pointerup','pointercancel'].forEach(k=>c.addEventListener(k,e=>{P.delete(e.pointerId);g=[...P.values()][0]||null}));
       c.addEventListener('wheel',e=>{e.preventDefault();cam.distT=cl(cam.distT*Math.exp(e.deltaY*.0012),2.6,14)},{passive:false})}
-    document.querySelector('.stage').appendChild(dom);cam={yaw:0,yawT:0,pit:.235,pitT:.235,dist:5.0,distT:5.0,x:0,t:0};HUDn=-1;last=0;sp=[];Zs=0;hw=hu=0;tf=.78;if(hin)setHin(null);[SLOPE,V,AMP,K,POLE]=goal();seed(0);press('back');
+    document.querySelector('.stage').appendChild(dom);cam={yaw:0,yawT:0,pit:.235,pitT:.235,dist:5.0,distT:5.0,x:0,t:0};HUDn=-1;last=0;sp=[];Zs=0;hu=0;hw=1;setHin('turn');view('back');cam.pit=cam.pitT;cam.dist=cam.distT;   // 열자마자 힙힌지 턴부터 보여줘요
+    [SLOPE,V,AMP,K,POLE]=goal();tf=3.14159/(K*V)/8.4*(slow?.5:1);seed(0);
     try{if(!setup())throw new Error('WebGL2 없음')}catch(e){console.error('스킹 동작',e);dom.remove();gl=null;return false}
     on=true;window.SKI_ON=true;sndStart();clearTimeout(tw);cancelAnimationFrame(raf);raf=requestAnimationFrame(t=>{draw(t);dom.classList.add('in')});return true}
   function close(){if(!on)return;on=false;window.SKI_ON=false;sndStop(.7);dom.classList.remove('in');clearTimeout(tw);tw=setTimeout(()=>{cancelAnimationFrame(raf);dom.remove()},780)}
