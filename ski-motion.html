@@ -109,7 +109,9 @@ const SkiRun=(()=>{
   // ---- 자세: 길의 휘어짐 → 기울기 → 다리 길이 · 골반 · 상체 · 팔 ----
   const PX=h=>AMP*Math.sin(h),dirAt=h=>Math.atan(AMP*K*Math.cos(h)),leanAt=h=>{const a=AMP*K*Math.cos(h),b=-AMP*K*K*Math.sin(h);return .84*Math.atan(V*V*b/Math.pow(1+a*a,1.5)/9.8)},LMAX=.693,
     // 피봇: 스키를 평평하게 둔 짧은 동안 먼저 휙 돌리고(headAt), 에지는 그 뒤에 세워요(edgeAt). steer = 스키 방향 - 가는 방향
-    headAt=h=>TH*Math.tanh(1.8*Math.cos(h+.82))/Math.tanh(1.8),edgeAt=h=>{const v=-Math.sin(h-.62);return PE*Math.sign(v)*Math.pow(Math.abs(v),1.4)},skiAt=h=>dirAt(h)*(1-pw)+headAt(h)*pw,steerAt=h=>pw*(headAt(h)-dirAt(h)),phiAt=h=>leanAt(h+.2)*(1-pw)+edgeAt(h)*pw;   // 중급에서 가장 크게 기울 때 = 1
+    headAt=h=>TH*Math.tanh(1.8*Math.cos(h+.82))/Math.tanh(1.8),edgeAt=h=>{const v=-Math.sin(h-.62);return PE*Math.sign(v)*Math.pow(Math.abs(v),1.4)},
+    // 다운: 스키를 돌리기 시작할 때 가장 높고(0), 돌리는 동안 낮아져 다 돌리면 가장 낮아요(1). 에지를 세울 때까지 낮게 있다가 일어서며 풀어요
+    downAt=h=>{const x=((h%Math.PI)+Math.PI)%Math.PI;return sst(0,1.55,x)*(1-sst(2.3,3.08,x))},skiAt=h=>dirAt(h)*(1-pw)+headAt(h)*pw,steerAt=h=>pw*(headAt(h)-dirAt(h)),phiAt=h=>leanAt(h+.2)*(1-pw)+edgeAt(h)*pw;   // 중급에서 가장 크게 기울 때 = 1
   const reach=(a,c,l1,l2,pole)=>{const d=sub(c,a),L=cl(len(d),.05,l1+l2-.002),u=nrm(d),h=(l1*l1+L*L-l2*l2)/(2*L),r=Math.sqrt(Math.max(0,l1*l1-h*h)),w=nrm(add(pole,u,-dot(pole,u)));return add(add(a,u,h),w,r)};
   function pose(h,t){const psi=skiAt(h),phi=phiAt(h),amt=cl(Math.abs(phi)/LMAX,0,1),sg=phi>=0?1:-1,next=phiAt(h+.47)>phiAt(h-.2)?1:-1,plant=POLE*Math.exp(-Math.pow(phi/LMAX/.42,2)),M=[];
     const yaw=a=>[[Math.cos(a),0,-Math.sin(a)],[Math.sin(a),0,Math.cos(a)]],[l,f]=yaw(psi),Pt=[PX(h),0,0],br=Math.sin(t*2.1)*.004;
@@ -125,7 +127,7 @@ const SkiRun=(()=>{
     M[BI.spine]=frame(so,sy,sf);M[BI.chest]=frame(co,cy,ft);const C=M[BI.chest],nk=at(C,[0,.30,.005]),[lh,fh]=yaw(psi*.22+phi*.12),hy=nrm(add(add(UP,lt,Math.sin(phi*.10)),fh,.10));M[BI.head]=frame(add(add(nk,hy,.135),fh,.022),hy,fh);
     [['L',1],['R',-1]].forEach(([q,s])=>arm(M,C,q,s,lt,ft,s===next?plant:0,s===sg?amt:0,t));
     if(hw>.001){const N=hinge(M,{l,f,skiY,ank,phi,psi,next,plant,t});for(let i=0;i<M.length;i++)M[i]=blend(M[i],N[i],hw)}
-    if(pw>.001){const N=pivot(M,{l,f,ank,phi,psi,next,plant,t});for(let i=0;i<M.length;i++)M[i]=blend(M[i],N[i],pw)}
+    if(pw>.001){const N=pivot(M,{l,f,ank,phi,psi,next,h,t});for(let i=0;i<M.length;i++)M[i]=blend(M[i],N[i],pw)}
     return {M,ank,B:M.map((m,i)=>mul(m,REST[i])),phi,psi,dir:dirAt(h),steer:steerAt(h),amt,sg,foot,l,f,H,Pt,load:[cl(.5-.62*phi/LMAX,0,1),cl(.5+.62*phi/LMAX,0,1)]}}
   function arm(M,C,q,s,lt,ft,pp,ins,t){const mid=at(C,[0,.20,-.01]),S=at(C,[s*.185,.20,-.01]),tg=add(add(add(mid,lt,s*(.415-.03*pp)),ft,.235+.13*pp+.03*Math.sin(t*1.7+s)),UP,-.375+.07*pp+.05*ins),E=reach(S,tg,ARMU,ARML,nrm(add(add(lt.map(v=>v*s),ft,-.75),UP,-.10))),d=nrm(sub(tg,E)),W=add(E,d,ARML);
       M[BI['ua'+q]]=frame(S,sub(E,S),ft);M[BI['fa'+q]]=frame(E,d,ft);M[BI['hd'+q]]=frame(W,d,ft);
@@ -136,13 +138,13 @@ const SkiRun=(()=>{
   const BP=[17,30,23,25].map(v=>v/57.29578),HSTEP=[3.6,3,3.2,2.8],HTIP={
     basic:[['알파인 베이직 포지션','발목 · 무릎 · 고관절을 고르게 굽히고 상체는 정강이와 나란히'],['고관절만 더 접어요','발목과 무릎 각도는 그대로 두고 상체를 숙여요'],['베이직 포지션은 그대로','정강이는 부츠 앞에 기대고 체중은 발 가운데에 있어요'],['고관절을 펴서 돌아와요','다시 처음 베이직 포지션이에요']],
     turn:[['베이직 포지션에서 시작','발목 · 무릎 · 고관절을 고르게 굽힌 자세예요'],['바깥쪽 고관절을 접어요','엉덩이가 턴 안쪽으로 들어가면서 에지가 서요'],['발목 · 무릎은 그대로','안쪽으로 꺾지 않고 힙힌지로만 에지를 버텨요'],['고관절을 펴며 돌아와요','에지가 풀리고 베이직 포지션으로 다음 턴을 준비해요']],
-    slip:[['스키를 가로로 두고 미끄러져요','에지를 눕혀 산 아래로 곧게 내려가요'],['상체는 두고 다리만 돌려요','발밑을 축으로 두 스키가 함께 돌아가요'],['반대쪽으로 다시 미끄러져요','옆으로 벗어나지 않고 좁은 길을 곧게 내려가요']],
-    pivot:[['에지를 풀어 스키를 평평하게','가볍게 일어서며 폴을 찍고 다음 턴을 준비해요'],['발밑을 축으로 스키를 돌려요','고관절에서 두 다리를 돌리고, 상체는 산 아래를 봐요'],['돌린 다음에 에지를 세워요','바깥 스키를 누르며 옆으로 밀려 속도가 줄어요']],
+    slip:[['스키를 가로로 두고 미끄러져요','에지를 눕혀 산 아래로 곧게 내려가요'],['다운하면서 다리만 돌려요','상체는 그대로 두고, 발밑을 축으로 두 스키를 함께 돌려요'],['미끄러지다가 다시 일어서요','좁은 길을 곧게 내려가며 다음 다운을 준비해요']],
+    pivot:[['일어서며 에지를 풀어요','업 · 폴을 찍고 다운할 준비를 해요'],['다운하면서 스키를 돌려요','몸을 낮추는 동안 고관절에서 두 다리를 돌려요. 상체는 산 아래를 봐요'],['낮은 자세에서 에지를 세워요','다 돌린 뒤 바깥 스키를 눌러 속도를 줄여요']],
     carve:[['비교 · 카빙 턴','스키가 향한 쪽으로 그대로 나아가요. 돌려서 밀지 않아 자국이 가늘어요']],
     joint:[['비교 · 발목 → 무릎 → 고관절 에징','무릎이 안쪽으로 꺾여요. 힙힌지 에징에서는 꺾지 않아요']]};
   // 지금 몇 번째 단계인지와 얼마나 접었는지. 턴에서는 턴의 어디쯤인지로 정해요
   function hstep(){if(hin==='basic'){let t=hT%HSTEP.reduce((a,b)=>a+b),i=0;while(t>=HSTEP[i])t-=HSTEP[i++];return [i,[0,sst(.2,2.6,t),1,1-sst(.2,2.5,t)][i]]}
-    if(pv()){const p=(PH%3.14159)/3.14159;return [hin==='carve'?0:hin==='slip'?(p<.08||p>.94?0:p<.48?1:2):p>.84||p<.10?0:p<.46?1:2,0]}
+    if(pv()){const p=(PH%3.14159)/3.14159;return [hin==='carve'?0:hin==='slip'?(p<.03||p>.96?0:p<.52?1:2):p>.78||p<.03?0:p<.52?1:2,0]}
     const p=((PH+.2)%3.14159)/3.14159;return [hin!=='turn'||p<.15||p>.88?0:p<.42?1:p<.66?2:3,0]}
   const blend=(a,b,k)=>{if(k>.999)return b;const c=mixv(a,b,k),Y=nrm(c.slice(4,7)),X=nrm(crs(Y,c.slice(8,11)));return mat(X,Y,crs(X,Y),c.slice(12,15))};
   function hinge(M0,{l,f,skiY,ank,phi,psi,next,plant,t}){const N=[],jt=hK==='joint',r=cl(phi/LMAX,-1,1),u=hK==='basic'?hu:sst(0,1,Math.abs(r))*(jt?.12:1),yp=psi*.5-(jt?.08:.42)*r,F=[Math.sin(yp),0,Math.cos(yp)],lt=[Math.cos(yp),0,-Math.sin(yp)],T=BP[2]+BP[3]*u,up=(a,k)=>nrm(add(add(UP,F,Math.tan(a)),l,Math.tan(phi*k)));
@@ -152,10 +154,11 @@ const SkiRun=(()=>{
     const kp=jt?nrm(add(f,l,Math.tan(cl(phi*1.75,-1.25,1.25)))):f;['L','R'].forEach((q,i)=>{const s=i?-1:1,h=add(add(H,px,s*.095),py,-.05),k=reach(h,ank[q],LEGU,LEGL,kp);N[BI['ft'+q]]=M0[BI['ft'+q]];N[BI['th'+q]]=frame(h,sub(k,h),f);N[BI['sh'+q]]=frame(k,sub(ank[q],k),f)});
     const sy=up(T+.02,.16),so=add(H,py,.10),co=add(so,sy,.14);N[BI.spine]=frame(so,sy,F);const C=N[BI.chest]=frame(co,up(T+.05,.07),F),hy=up(.16+.25*u,.04);N[BI.head]=frame(add(add(at(C,[0,.30,.005]),hy,.135),F,.022),hy,F);
     ['L','R'].forEach((q,i)=>{const s=i?-1:1;arm(N,C,q,s,lt,F,s===next?plant*.6:0,0,t)});return N}
-  // ---- 피봇팅 ---- 상체와 골반은 산 아래를 보고, 고관절에서 두 다리를 돌려 발밑을 축으로 스키 방향을 바꿔요. 돌릴 때는 살짝 일어서고 에지를 세울 때 낮아져요
-  function pivot(M0,{l,f,ank,phi,psi,next,plant,t}){const N=[],D=1/57.29578,e=cl(Math.abs(phi)/PE,0,1)*cl(PE/.4,.35,1),dirv=a=>[Math.sin(a),0,Math.cos(a)],F=dirv(psi*.10),FB=dirv(psi*.24),lt=[F[2],0,-F[0]],up=(a,k,F)=>nrm(add(add(UP,F,Math.tan(a)),l,Math.tan(phi*k)));
-    const sh=(13+7*e)*D,th=(22+16*e)*D,T=(20+7*e)*D,py=up(T,.30,FB),px=nrm(crs(py,FB)),Y=nrm(add(add(UP.map(v=>v*Math.cos(phi)),l,Math.sin(phi)),Z,-.32*Math.sin(SLOPE)*Math.abs(Math.sin(psi)))),fw=nrm(add(f,FB)),
-      H=add(add(add(mixv(ank.L,ank.R,.5),Y,LEGL*Math.cos(sh)+LEGU*Math.cos(th)),fw,LEGL*Math.sin(sh)-LEGU*Math.sin(th)),py,.05);N[BI.pelvis]=frame(H,py,FB);
+  // ---- 피봇팅 ---- 상체와 골반은 산 아래를 보고, 고관절에서 두 다리를 돌려 발밑을 축으로 스키 방향을 바꿔요. 돌리면서 다운하고, 다 돌린 낮은 자세에서 에지를 세운 뒤 일어서며 풀어요 (2026-12-31 집주인 설명대로)
+  function pivot(M0,{l,f,ank,phi,psi,next,h:ph,t}){const N=[],D=1/57.29578,e=Math.pow(downAt(ph),.75),plant=POLE*Math.exp(-Math.pow(Math.sin(ph-.05)/.38,2)),dirv=a=>[Math.sin(a),0,Math.cos(a)],F=dirv(psi*.10),FB=dirv(psi*.24),lt=[F[2],0,-F[0]],up=(a,k,F)=>nrm(add(add(UP,F,Math.tan(a)),l,Math.tan(phi*k)));
+    const sh=(14+11*e)*D,th=(24+28*e)*D,T=(20+15*e)*D,py=up(T,.30,FB),px=nrm(crs(py,FB)),Y=nrm(add(add(UP.map(v=>v*Math.cos(phi)),l,Math.sin(phi)),Z,-.32*Math.sin(SLOPE)*Math.abs(Math.sin(psi)))),fw=nrm(add(f,FB));let H=add(add(add(mixv(ank.L,ank.R,.5),Y,LEGL*Math.cos(sh)+LEGU*Math.cos(th)),fw,LEGL*Math.sin(sh)-LEGU*Math.sin(th)),py,.05);
+    // 가장 높을 때도 무릎이 쭉 펴지지 않게(약 155°까지), 더 긴 다리에 맞춰 골반을 부드럽게 낮춰요
+    for(let i=0;i<3;i++){const L=Math.max(...['L','R'].map((q,j)=>len(sub(add(add(H,px,(j?-1:1)*.095),py,-.05),ank[q]))));H=add(H,UP,-.012*Math.log(1+Math.exp((L-.795)/.012)))}N[BI.pelvis]=frame(H,py,FB);
     const kp=nrm(add(f,FB,.22)),tf=nrm(add(f,FB,.8));['L','R'].forEach((q,i)=>{const s=i?-1:1,h=add(add(H,px,s*.095),py,-.05),k=reach(h,ank[q],LEGU,LEGL,kp);N[BI['ft'+q]]=M0[BI['ft'+q]];N[BI['th'+q]]=frame(h,sub(k,h),tf);N[BI['sh'+q]]=frame(k,sub(ank[q],k),f)});
     const sy=up(T+.03,.16,F),so=add(H,py,.10),co=add(so,sy,.14);N[BI.spine]=frame(so,sy,nrm(add(F,FB)));const C=N[BI.chest]=frame(co,up(T+.05,.05,F),F),hy=up(.14,.03,F);N[BI.head]=frame(add(add(at(C,[0,.30,.005]),hy,.135),F,.022),hy,F);
     ['L','R'].forEach((q,i)=>{const s=i?-1:1;arm(N,C,q,s,lt,F,s===next?plant*.9:0,0,t)});return N}
@@ -183,10 +186,14 @@ const SkiRun=(()=>{
       if(!cv){line([s1,s2],GR,lw);line([m,fa],GR,lw);line([fl(.2),fa,fl(-.2)],GR,lw)}
       // 돌리는 동안: 발밑의 축과 도는 쪽 화살표
       if(st===1&&!cv){const v=headAt(PH+.02)-headAt(PH)>0?1:-1;['L','R'].forEach(q=>{const c=S.foot[q],a0=S.psi+(v>0?.5:-.5),A=[];for(let i=0;i<=12;i++)A.push(gd(c,a0+v*i/12*1.1,.52));line(A,'#fff',lw*1.1);const a1=a0+v*1.1;line([gd(c,a1-v*.26,.41),A[12],gd(c,a1-v*.26,.63)],'#fff',lw*1.1);spot(P(add(c,UP,.03)),lw*1.7,OR)})}
+      // 다운: 가장 높을 때의 머리 높이(점선)에서 지금 머리까지 얼마나 내려왔는지
+      if(!cv){const Hd=at(S.M[BI.head],[0,.12,0]),top=at(pose(.2,T).M[BI.head],[0,.12,0])[1],dn=st===1,c0=dn?OR:WH,a=P([Hd[0],top,Hd[2]]),X=hd[0]+u*.36,b=[X,hd[1]],k=u*.05;line([[hd[0]-u*.12,a[1]],[X+u*.08,a[1]]],WH,lw*.7,[5*dpr,6*dpr]);line([[X-u*.05,b[1]],[X+u*.05,b[1]]],c0,lw);
+        if(b[1]-a[1]>k*1.3){line([[X,a[1]],b],c0,lw*1.2);const y=st===0||st===2&&downAt(PH+.03)<downAt(PH)-.002?a[1]:b[1],q=y===b[1]?-1:1;line([[X-k,y+q*k],[X,y],[X+k,y+q*k]],c0,lw*1.2)}
+        const up=X+u*.10+fs*7.5>w;tag([X,up?a[1]-fs*1.5:(a[1]+b[1])/2],up?-u*.10:u*.10,0,dn?`다운 ↓${top-Hd[1]>.02?` ${Math.round((top-Hd[1])*100)}cm`:''}`:downAt(PH+.03)<downAt(PH)-.002?'업 ↑':downAt(PH)>.9?'낮은 자세 유지':'가장 높은 자세',dn?'#ffd38a':'#fff')}
       const side=S.psi*right>=0?1:-1,tip=gd(C,S.psi,1.6),go=gd(C,S.dir,1.85);
       tag(tip,side*u*.05,u*.02,cv?'스키 방향 = 가는 방향':'스키 방향','#ffd38a');
       if(!cv){x.globalAlpha=al*tw;tag([Math.abs(go[0]-q0[0])<u*.3?q0[0]-side*u*.25:go[0],go[1]],-side*u*.05,u*.02,'가는 방향');x.globalAlpha=al;tag(m,-u*.30,-u*.06,'상체는 산 아래로','#a9f5c3');
-        const kn=[P(O('shL')),P(O('shR'))].sort((a,b)=>a[0]-b[0])[0];tag(kn,-u*.16,-u*.02,st===2&&hin==='pivot'?`에지 ${Math.round(g.edge)}°`:st===0&&hin==='pivot'?'스키 평평하게':`다리 회전 ${rot}°`,'#ffd38a')}
+        const kn=[P(O('shL')),P(O('shR'))].sort((a,b)=>a[0]-b[0])[0];tag(kn,-u*.16,-u*.02,st===2&&hin==='pivot'?`에지 ${Math.round(g.edge)}°`:st===0&&hin==='pivot'?`에지 풀기 ${Math.round(g.edge)}°`:`다리 회전 ${rot}°`,'#ffd38a')}
       x.globalAlpha=1;return}
     if(hin==='basic'){const fr=P(add(O('pelvis'),Z)),bk=fr[0]<q0[0]?1:-1,sd=Math.abs(fr[0]-q0[0])>u*.6;line([Kn,Hp],WH,lw*.9);line([A,Kn],OR,lw*1.2);line([Hp,nk],OR,lw*1.2);if(sd){fan(Hp,nk,Kn,u*.15,OR);fan(Kn,Hp,A,u*.11,WH)}[A,Kn].forEach(p=>spot(p,lw*1.2,WH));spot(Hp,lw*2.1,OR);
       tag(Hp,bk*u*.22,u*.02,hipT,'#ffd38a');tag(Kn,-bk*u*.13,u*.01,knT+(st?' 그대로 ✓':''));if(st===0)tag(mixv(Hp,nk,.6),bk*u*.20,-u*.08,'상체와 정강이 나란히');
