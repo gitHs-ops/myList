@@ -107,7 +107,7 @@ const SkiRun=(()=>{
       pipe(-.085,.06,.0165,.015,pl,9,0);pipe(-.095,-.085,.019,.019,pl,9,0);pipe(.05,1.10,.0085,.0060,pl,5,0);sheet(18,3,(u,v)=>{const a=u*6.28319,r=.008+.040*v;return {p:[Math.cos(a)*r,1.025+.006*Math.sin(v*3.14),Math.sin(a)*r],n:[0,-1,0]}},pl,9,0)})}
 
   // ---- 자세: 길의 휘어짐 → 기울기 → 다리 길이 · 골반 · 상체 · 팔 ----
-  const PX=h=>AMP*Math.sin(h),dirAt=h=>Math.atan(AMP*K*Math.cos(h)),leanAt=h=>{const a=AMP*K*Math.cos(h),b=-AMP*K*K*Math.sin(h);return .84*Math.atan(V*V*b/Math.pow(1+a*a,1.5)/9.8)},LMAX=.693,
+  const PX=h=>AMP*Math.sin(h),dirAt=h=>Math.atan(AMP*K*Math.cos(h)),leanAt=h=>{const a=AMP*K*Math.cos(h),b=-AMP*K*K*Math.sin(h);return .84*Math.atan(V*V*b/Math.pow(1+a*a,1.5)/9.8)},LMAX=.693,BEND=.12,
     // 피봇 턴의 시간표 (2026-12-31 집주인 설명대로). x = 뉴트럴에서 지난 정도(0~π), 부호는 턴마다 바뀌어요
     //   0 뉴트럴: 최대 업 · 에지 0 · 중심이동  →  .70 폴라인 직전: 다운과 피봇팅을 함께 시작  →  1.65 낮은 자세에서 에지  →  2.3 업  →  π 다음 뉴트럴
     half=h=>{const k=Math.floor(h/Math.PI);return [h-k*Math.PI,k%2?-1:1]},
@@ -117,6 +117,10 @@ const SkiRun=(()=>{
     edgeAt=h=>{const [x,g]=half(h);return -g*PE*(.10*sst(.15,.8,x)+.90*sst(1.0,1.95,x))*(1-sst(2.3,Math.PI,x))},
     // 다운: 뉴트럴에서 가장 높고(0) 폴라인 직전부터 빠르게 낮아져요(1)
     downAt=h=>{const [x]=half(h);return sst(.68,1.40,x)*(1-sst(2.3,Math.PI,x))},
+    // 가압: 폴라인 직전 다운과 함께 눌러 폴라인(1.02)에서 최대, 낮은 자세 동안 버티다가 일어서며 풀려요
+    pressAt=h=>{const [x]=half(h);return sst(.62,1.02,x)*(1-sst(2.1,2.85,x))},
+    // 스키 휨 [왼쪽, 오른쪽] (앞뒤 끝이 들리는 높이, m): 누르는 힘이 클수록, 바깥 스키일수록 많이 휘어요
+    bendAt=(h,phi)=>[-1,1].map(s=>{const o=cl(s*phi/LMAX/.45,-1,1),a=Math.pow(cl(Math.abs(phi)/LMAX,0,1),.8);return BEND*(a*(.8+.2*o)*(1-pw)+pressAt(h)*(1+.4*Math.min(0,o+.15))*cl(PE/.4,.3,1)*pw)}),
     // 중심이동: 뉴트럴을 지나며 몸이 스키를 넘어 산 아래(새 턴 안쪽)로 옮겨 가요
     comAt=h=>{let [x,g]=half(h);if(x>2.6){x-=Math.PI;g=-g}return -g*sst(-.45,.60,x)*(1-sst(1.05,1.75,x))},
     skiAt=h=>dirAt(h)*(1-pw)+headAt(h)*pw,steerAt=h=>pw*(headAt(h)-dirAt(h)),phiAt=h=>leanAt(h+.2)*(1-pw)+edgeAt(h)*pw;   // 중급에서 가장 크게 기울 때 = 1
@@ -136,7 +140,7 @@ const SkiRun=(()=>{
     [['L',1],['R',-1]].forEach(([q,s])=>arm(M,C,q,s,lt,ft,s===next?plant:0,s===sg?amt:0,t));
     if(hw>.001){const N=hinge(M,{l,f,skiY,ank,phi,psi,next,plant,t});for(let i=0;i<M.length;i++)M[i]=blend(M[i],N[i],hw)}
     if(pw>.001){const N=pivot(M,{l,f,ank,phi,psi,next,h,t});for(let i=0;i<M.length;i++)M[i]=blend(M[i],N[i],pw)}
-    return {M,ank,B:M.map((m,i)=>mul(m,REST[i])),phi,psi,dir:dirAt(h),steer:steerAt(h),amt,sg,foot,l,f,H,Pt,load:[cl(.5-.62*phi/LMAX,0,1),cl(.5+.62*phi/LMAX,0,1)]}}
+    return {M,ank,B:M.map((m,i)=>mul(m,REST[i])),phi,psi,dir:dirAt(h),steer:steerAt(h),amt,sg,foot,l,f,H,Pt,bend:bendAt(h,phi),press:pw*pressAt(h)*cl(PE/.4,.3,1),load:[-1,1].map(s=>cl(.5+s*.62*phi/LMAX+.24*pw*pressAt(h)*cl(PE/.4,0,1),0,1))}}
   function arm(M,C,q,s,lt,ft,pp,ins,t){const mid=at(C,[0,.20,-.01]),S=at(C,[s*.185,.20,-.01]),tg=add(add(add(mid,lt,s*(.415-.03*pp)),ft,.235+.13*pp+.03*Math.sin(t*1.7+s)),UP,-.375+.07*pp+.05*ins),E=reach(S,tg,ARMU,ARML,nrm(add(add(lt.map(v=>v*s),ft,-.75),UP,-.10))),d=nrm(sub(tg,E)),W=add(E,d,ARML);
       M[BI['ua'+q]]=frame(S,sub(E,S),ft);M[BI['fa'+q]]=frame(E,d,ft);M[BI['hd'+q]]=frame(W,d,ft);
       const g=add(W,d,.060),dn=Math.min(.96,Math.max(.2,(g[1]-.02+.10*(1-pp))/1.10)),hz=Math.sqrt(1-dn*dn),b=nrm(add(ft.map(v=>v*(-1+1.5*pp)),lt,s*.42));M[BI['pl'+q]]=frame(g,add(b.map(v=>v*hz),UP,-dn),ft)}
@@ -185,7 +189,7 @@ const SkiRun=(()=>{
     const st=hstep()[0],arrow=(p,dx,dy)=>{const e=[p[0]+dx,p[1]+dy],L=Math.hypot(dx,dy),a=[dx/L*u*.05,dy/L*u*.05];line([p,e],'#fff',lw*1.3);line([[e[0]-a[0]-a[1],e[1]-a[1]+a[0]],e,[e[0]-a[0]+a[1],e[1]-a[1]-a[0]]],'#fff',lw*1.3)};
     const hipT=`고관절 ${Math.round(g.hip)}°`,knT=`무릎 ${Math.round(g.knee)}°`;x.globalAlpha=al;
     // 피봇팅: 눈 위에 스키 방향(주황)과 가는 방향(흰색)을 그리고, 상체가 보는 쪽(초록)과 견줘요
-    if(pv()){const D=57.29578,gd=(o,a,r)=>P([o[0]+Math.sin(a)*r,.02,o[2]+Math.cos(a)*r]),C=S.Pt,sd=Math.round(Math.abs(S.steer)*D),tw=sst(6,16,sd),cv=hin==='carve',CC=S.M[BI.chest],cf=Math.atan2(CC[8],CC[10]),rot=Math.round(Math.abs(S.psi-cf)*D),sx=S.psi>=0?1:-1,right=P(add(C,[1,0,0]))[0]>P(C)[0]?1:-1;
+    if(pv()){let tail=null;const D=57.29578,gd=(o,a,r)=>P([o[0]+Math.sin(a)*r,.02,o[2]+Math.cos(a)*r]),C=S.Pt,sd=Math.round(Math.abs(S.steer)*D),tw=sst(6,16,sd),cv=hin==='carve',CC=S.M[BI.chest],cf=Math.atan2(CC[8],CC[10]),rot=Math.round(Math.abs(S.psi-cf)*D),sx=S.psi>=0?1:-1,right=P(add(C,[1,0,0]))[0]>P(C)[0]?1:-1;
       const ray=(a,r,k,wd,dash)=>{const e=gd(C,a,r);line([gd(C,a,.1),e],k,wd,dash);line([gd(C,a-.10,r-.2),e,gd(C,a+.10,r-.2)],k,wd)};
       if(sd>3){x.beginPath();const p0=gd(C,0,0);x.moveTo(p0[0],p0[1]);for(let i=0;i<=16;i++){const p=gd(C,S.dir+S.steer*i/16,1.0);x.lineTo(p[0],p[1])}x.closePath();x.save();x.globalAlpha*=.34;x.fillStyle=OR;x.fill();x.restore()}
       if(!cv)ray(S.dir,1.75,WH,lw*.9,[7*dpr,8*dpr]);ray(S.psi,1.55,OR,lw*1.2);
@@ -200,10 +204,13 @@ const SkiRun=(()=>{
         const up=X+u*.10+fs*7.5>w;tag([X,up?a[1]-fs*1.5:(a[1]+b[1])/2],up?-u*.10:u*.10,0,dn?`다운 ↓${top-Hd[1]>.02?` ${Math.round((top-Hd[1])*100)}cm`:''}`:rise?'업 ↑':st===3?'낮은 자세 유지':'최대 업',dn?'#ffd38a':'#fff');
         // 중심이동: 몸무게 가운데에서 산 아래(새 턴 안쪽)로
         const cm=sst(-.35,-.05,half(PH+.4)[0]-.4)*(1-sst(.62,.80,half(PH+.4)[0]-.4));if(cm>.02){const z=weigh(S.M),g0=half(PH+.4)[1],d=nrm(add(S.l.map(v=>-v*g0),Z,.35)),p0=P(z),p1=P(add(z,d,.62)),D0=nrm([p1[0]-p0[0],p1[1]-p0[1],0]),n=[-D0[1],D0[0]],k2=u*.07;x.globalAlpha=al*cm;line([p0,p1],GR,lw*1.5);line([[p1[0]-D0[0]*k2+n[0]*k2,p1[1]-D0[1]*k2+n[1]*k2],p1,[p1[0]-D0[0]*k2-n[0]*k2,p1[1]-D0[1]*k2-n[1]*k2]],GR,lw*1.5);spot(p0,lw*2.2,GR);tag(p1,(D0[0]>=0?1:-1)*u*.05,0,'중심이동','#a9f5c3');x.globalAlpha=al}}
+      // 가압: 휘지 않았을 때의 곧은 선(점선)을 바깥 스키 옆에 그려, 얼마나 휘었는지 견줘요
+      if(!cv&&hin==='pivot'&&S.press>.35){const q=half(PH)[1]>0?'L':'R',s=q==='L'?1:-1,b=S.bend[s>0?0:1],F=S.M[BI['ft'+q]],e=z=>P(at(F,[s*.062,.012+b*(z>0?1:.85)*Math.pow((Math.abs(z)-.12)/.68,2),z])),c0=P(at(F,[s*.062,.012,0])),cv0=[];for(let i=0;i<=20;i++){const z=-.78+1.50*i/20;cv0.push(Math.abs(z)<.12?P(at(F,[s*.062,.012,z])):e(z))}
+        x.globalAlpha=al*sst(.35,.8,S.press);line(cv0,OR,lw*.9);line([e(-.78),e(.72)],WH,lw*.6,[5*dpr,6*dpr]);tail=()=>{const t=e(-.78);x.globalAlpha=al*sst(.35,.8,S.press);const d=t[0]<c0[0]?-1:1,n=fs*(st===2?10.5:6)+u*.06,lo=d>0?t[0]+n>w:t[0]<n;tag(t,d*u*.06,lo?u*.15:-u*.05,st===2?'가압 · 스키가 휘어요':'가압 유지','#ffd38a');x.globalAlpha=al};x.globalAlpha=al}
       const side=S.psi*right>=0?1:-1,tip=gd(C,S.psi,1.6),go=gd(C,S.dir,1.85);
       tag(tip,side*u*.05,u*.02,cv?'스키 방향 = 가는 방향':'스키 방향','#ffd38a');
       if(!cv){x.globalAlpha=al*tw;tag([Math.abs(go[0]-q0[0])<u*.3?q0[0]-side*u*.25:go[0],go[1]],-side*u*.05,u*.02,'가는 방향');x.globalAlpha=al;tag(m,-u*.30,-u*.06,'상체는 산 아래로','#a9f5c3');
-        const kn=[P(O('shL')),P(O('shR'))].sort((a,b)=>a[0]-b[0])[0];tag(kn,-u*.16,-u*.02,st===3&&hin==='pivot'?`에지 ${Math.round(g.edge)}°`:st===0&&hin==='pivot'?`에지 풀기 ${Math.round(g.edge)}°`:st===1?'스키 평평하게':`다리 회전 ${rot}°`,'#ffd38a')}
+        const kn=[P(O('shL')),P(O('shR'))].sort((a,b)=>a[0]-b[0])[0];tag(kn,-u*.16,-u*.02,st===3&&hin==='pivot'?`에지 ${Math.round(g.edge)}°`:st===0&&hin==='pivot'?`에지 풀기 ${Math.round(g.edge)}°`:st===1?'스키 평평하게':`다리 회전 ${rot}°`,'#ffd38a')}if(tail)tail();
       x.globalAlpha=1;return}
     if(hin==='basic'){const fr=P(add(O('pelvis'),Z)),bk=fr[0]<q0[0]?1:-1,sd=Math.abs(fr[0]-q0[0])>u*.6;line([Kn,Hp],WH,lw*.9);line([A,Kn],OR,lw*1.2);line([Hp,nk],OR,lw*1.2);if(sd){fan(Hp,nk,Kn,u*.15,OR);fan(Kn,Hp,A,u*.11,WH)}[A,Kn].forEach(p=>spot(p,lw*1.2,WH));spot(Hp,lw*2.1,OR);
       tag(Hp,bk*u*.22,u*.02,hipT,'#ffd38a');tag(Kn,-bk*u*.13,u*.01,knT+(st?' 그대로 ✓':''));if(st===0)tag(mixv(Hp,nk,.6),bk*u*.20,-u*.08,'상체와 정강이 나란히');
@@ -219,8 +226,8 @@ const SkiRun=(()=>{
 
   // ---- 셰이더 ----
   const FOG=`const vec3 HZ=vec3(.36,.50,.77);`,SKIN_VS=`#version 300 es
-  precision highp float;in vec3 p,n;in vec4 bi,bw;in vec2 m;uniform mat4 B[${BN.length}],VP;uniform float sh;uniform vec3 L;out vec3 wp,wn,rp,rn;flat out float mt;out float sd;
-  void main(){mat4 M=B[int(bi.x)]*bw.x+B[int(bi.y)]*bw.y+B[int(bi.z)]*bw.z+B[int(bi.w)]*bw.w;vec4 w=M*vec4(p,1.);wn=mat3(M)*n;rp=p;rn=n;mt=m.x;sd=m.y;if(sh>0.){w.xyz-=L*(max(w.y,0.)/L.y);w.y=.012;}wp=w.xyz;gl_Position=VP*w;}`;
+  precision highp float;in vec3 p,n;in vec4 bi,bw;in vec2 m;uniform mat4 B[${BN.length}],VP;uniform float sh;uniform vec2 bd;uniform vec3 L;out vec3 wp,wn,rp,rn;flat out float mt;out float sd;
+  void main(){mat4 M=B[int(bi.x)]*bw.x+B[int(bi.y)]*bw.y+B[int(bi.z)]*bw.z+B[int(bi.w)]*bw.w;vec3 P=p,Q=n;if(m.x>3.5&&m.x<4.5){float b=m.y>0.?bd.x:bd.y,z=max(abs(p.z)-.12,0.)/.68,k=p.z>0.?1.:.85;P.y+=b*k*z*z;Q.z-=Q.y*2.*b*k*z/.68*sign(p.z);}vec4 w=M*vec4(P,1.);wn=mat3(M)*Q;rp=p;rn=n;mt=m.x;sd=m.y;if(sh>0.){w.xyz-=L*(max(w.y,0.)/L.y);w.y=.012;}wp=w.xyz;gl_Position=VP*w;}`;
   const SKIN_FS=`#version 300 es
   precision highp float;in vec3 wp,wn,rp,rn;flat in float mt;in float sd;uniform float sh;uniform vec3 L,E;uniform vec2 ld;out vec4 o;
   float grid(float c,float w){vec3 q=rp/c,d=max(fwidth(q),vec3(1e-4)),g=abs(fract(q-.5)-.5)/d,a=(1.-smoothstep(w,w+1.,g))*(1.-smoothstep(.78,.95,abs(normalize(rn))));float far=1.-smoothstep(.28,.75,max(d.x,max(d.y,d.z)));return max(a.x,max(a.y,a.z))*far;}
@@ -312,7 +319,7 @@ const SkiRun=(()=>{
     gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);{let o=0;const D=R.rbD,st=.235*cl(6.28319/K/28,1,1.6);for(const s of [1,-1])for(let i=0,j=hist.length-1;i<190;i++){const d=.55-.35*pw+i*st,z=Zs-d;while(j>1&&hist[j-1][0]>z)j--;const p=hist[Math.max(0,j-1)],n=hist[j],k=cl((z-p[0])/((n[0]-p[0])||1),0,1),a=p[2]+(n[2]-p[2])*k,v=p[3]+(n[3]-p[3])*k,wd=.036+.56*Math.abs(Math.sin(v)),of=s*.175*Math.cos(v),x=p[1]+(n[1]-p[1])*k+Math.cos(a)*of,zz=-d-Math.sin(a)*of,al=Math.min(1,(190-i)/50)*Math.min(1,i/3+.3)/(1+(wd-.036)*2.6);for(const e of [1,-1]){D[o++]=x+Math.cos(a)*e*wd;D[o++]=e;D[o++]=zz-Math.sin(a)*e*wd;D[o++]=al}}
       P=R.rb;gl.useProgram(P.p);gl.uniformMatrix4fv(P.u.VP,false,VP);gl.bindVertexArray(R.rbV.v);gl.bindBuffer(gl.ARRAY_BUFFER,R.rbV.B.p);gl.bufferSubData(gl.ARRAY_BUFFER,0,D);gl.depthMask(false);gl.drawArrays(gl.TRIANGLE_STRIP,0,380);gl.drawArrays(gl.TRIANGLE_STRIP,380,380)}
     // 그림자 → 스키어
-    P=R.sk;gl.useProgram(P.p);gl.uniformMatrix4fv(P.u.VP,false,VP);gl.uniformMatrix4fv(P.u.B,false,new Float32Array(S.B.flat()));gl.uniform3fv(P.u.L,L);gl.uniform3fv(P.u.E,E);gl.uniform2fv(P.u.ld,S.load);gl.bindVertexArray(R.skV.v);
+    P=R.sk;gl.useProgram(P.p);gl.uniformMatrix4fv(P.u.VP,false,VP);gl.uniformMatrix4fv(P.u.B,false,new Float32Array(S.B.flat()));gl.uniform3fv(P.u.L,L);gl.uniform3fv(P.u.E,E);gl.uniform2fv(P.u.ld,S.load);gl.uniform2fv(P.u.bd,S.bend);gl.bindVertexArray(R.skV.v);
     gl.enable(gl.STENCIL_TEST);gl.stencilFunc(gl.EQUAL,0,255);gl.stencilOp(gl.KEEP,gl.KEEP,gl.INCR);gl.uniform1f(P.u.sh,1);gl.drawElements(gl.TRIANGLES,R.skV.n,gl.UNSIGNED_INT,0);gl.disable(gl.STENCIL_TEST);
     gl.depthMask(true);gl.disable(gl.BLEND);gl.uniform1f(P.u.sh,0);gl.drawElements(gl.TRIANGLES,R.skV.n,gl.UNSIGNED_INT,0);
     // 나무 (같은 숲 덩어리를 이어 붙임)
@@ -354,7 +361,7 @@ const SkiRun=(()=>{
   function hud(S){const L=hin?HTIP[hin]:TIPS,lk=hin?({joint:'turn',carve:'pivot'}[hin]||hin):'ski',i0=hin?hstep()[0]:Math.floor(Math.max(0,cam.t-1.6)/5.2)%4,n=hin?`${hin}${i0}`:i0;if(n!==HUDn){HUDn=n;const ol=dom.querySelector('.sktips'),LL=HTIP[lk]||TIPS;if(ol.dataset.k!==lk){ol.dataset.k=lk;ol.innerHTML=LL.map(t=>`<li>${t[0]}</li>`).join('')}const b=dom.querySelector('.skcap');b.innerHTML=`<b>${L[i0][0]}</b><small>${L[i0][1]}</small>`;b.style.animation='none';void b.offsetWidth;b.style.animation='';dom.querySelectorAll('.sktips li').forEach((l,i)=>l.classList.toggle('on',i===i0&&hin!=='joint'&&hin!=='carve'))}
     const c=dom.querySelector('.sksnd canvas'),x=c.getContext('2d');x.clearRect(0,0,c.width,c.height);x.fillStyle='#ffb02e';const live=playing();if(live)A.an.getFloatTimeDomainData(A.buf);for(let i=0;i<34;i++){const k=live?cl(A.buf[i*60]*60,-16,16):0;x.beginPath();x.arc(8+i*12.2,20+k,3.1,0,6.3);x.fill()}   // 지금 나는 소리의 실제 물결
     const bs=dom.querySelector('[data-snd]'),w=live?'🔊 소리 켜짐':want?'🔈 눌러서 소리 켜기':'🔇 소리 꺼짐';if(bs.textContent!==w)bs.textContent=w;
-    const o=S.sg>0?'오른발':'왼발',t=hin==='basic'?'베이직 포지션':hin==='slip'?'옆으로 미끄러지기':S.amt>.4?`바깥 다리 · ${o}`:'다음 턴 준비';const e=dom.querySelector('.skleg');if(e.textContent!==t)e.textContent=t}
+    const o=S.sg>0?'오른발':'왼발',t=hin==='basic'?'베이직 포지션':hin==='slip'?'옆으로 미끄러지기':S.amt>.4?`바깥 다리 · ${o}`:S.press>.5?'폴라인 가압':'다음 턴 준비';const e=dom.querySelector('.skleg');if(e.textContent!==t)e.textContent=t}
   const CSS=`#skiRun{position:absolute;inset:0;z-index:36;background:#5c7fc4;opacity:0;transition:opacity .75s ease;overflow:hidden}#skiRun.in{opacity:1}#skiRun>canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}#skiRun>canvas:active{cursor:grabbing}#skiRun>canvas.skhin{pointer-events:none}#skiRun .skgr.skhg,#skiRun .skgr.skpv,#skiRun.hin .skgr,#skiRun.piv .skgr{display:none}#skiRun.hin .skgr.skhg,#skiRun.piv .skgr.skpv{display:flex}
   #skiRun .sktop{position:absolute;left:14px;right:14px;top:12px;display:flex;flex-direction:column;gap:12px;pointer-events:none}#skiRun .skbar>*{pointer-events:auto}#skiRun .skbar>i{flex-basis:100%;height:0}#skiRun .skbar{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}#skiRun .skgr{display:flex;margin-left:10px;gap:6px;justify-content:flex-end;align-items:center}#skiRun .skgr span{color:#fff;font-size:13px;font-weight:800;text-shadow:0 1px 3px rgba(8,12,24,.8);margin-right:2px}#skiRun button{border:0;border-radius:12px;padding:8px 13px;font:700 13px/1.2 inherit;font-family:inherit;background:rgba(8,12,24,.72);color:#fff;cursor:pointer}#skiRun button:hover{background:rgba(8,12,24,.9)}#skiRun button[aria-pressed=true]{background:#ffb02e;color:#1c1508}#skiRun button.out{background:#fff;color:#16203a}#skiRun button:focus-visible{outline:3px solid #ffb02e;outline-offset:2px}
   #skiRun{container-type:inline-size}@container (min-width:1120px){#skiRun .sktop .skcap{position:absolute;left:0;top:0}}#skiRun .skcap{align-self:flex-start;background:#05070c;color:#fff;border-radius:12px;padding:11px 24px 12px;text-align:center;white-space:nowrap;animation:skpop .45s ease;pointer-events:none}#skiRun .skcap b{display:block;font-size:clamp(20px,2.6vw,32px);font-weight:900;letter-spacing:-.01em}#skiRun .skcap small{display:block;margin-top:4px;font-size:14px;font-weight:600;color:#cfd9ee}@keyframes skpop{from{opacity:0;transform:translateY(-10px)}}
